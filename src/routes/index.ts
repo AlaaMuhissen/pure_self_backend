@@ -28,6 +28,8 @@ import { adminSpecialistsRouter } from "./admin/specialists.routes";
 import { adminReviewsRouter } from "./admin/admin.reviews.routes";
 
 import { internalRouter } from "./internal.routes";
+import { communityRouter } from "./community.routes";
+import { adminCommunityRouter } from "./admin/admin.community.routes";
 
 const router = Router();
 
@@ -47,6 +49,7 @@ router.use("/me", meRouter);
 router.use("/bookings", bookingsRouter);
 router.use("/patient", patientRouter);
 router.use("/progress", progressRouter);
+router.use("/community", communityRouter);
 
 // Specialist
 router.use("/sessions", specialistSelfRouter);
@@ -57,6 +60,7 @@ router.use("/admin/users", adminUsersRouter);
 router.use("/admin/bookings", adminBookingsRouter);
 router.use("/admin/specialists", adminSpecialistsRouter);
 router.use("/admin/reviews", adminReviewsRouter);
+router.use("/admin/community", adminCommunityRouter);
 router.use("/admin", adminContentRouter);
 
 // Infrastructure (scheduler); protected by CRON_SECRET, not by Clerk
