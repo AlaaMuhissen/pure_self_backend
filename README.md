@@ -193,6 +193,7 @@ TRUST_PROXY=1            # 0 when running without a reverse proxy
 CRON_SECRET=...          # at least 24 random characters
 COMMUNITY_BUCKET=community-private
 PUBLIC_APP_URL=https://pure-self.vercel.app
+ADMIN_WHATSAPP_NUMBER=   # optional fallback until the admin sets it in Settings
 ```
 
 ### Run
@@ -226,6 +227,30 @@ npm run migrate:down     # roll back the most recent one
 
 Never edit a migration that has been applied; add a new one. The runner
 refuses to continue if an applied file changed.
+
+### Endpoints
+
+| Method and path | Who | Purpose |
+|---|---|---|
+| `GET /community/landing` | anyone | Price, period, landing text, terms |
+| `GET /community/me` | signed in | Membership status, access cutoff, days left, renewal link |
+| `POST /community/join` | signed in | Join or renewal request (`{ "accept_terms": true }`), returns the WhatsApp link |
+| `GET /admin/community/overview` | admin | Counts by status, revenue this month, pending and expiring lists |
+| `GET /admin/community/members` | admin | `?status=&q=&limit=&offset=` |
+| `POST /admin/community/members` | admin | Add a member by account email |
+| `GET /admin/community/members/:id` | admin | Member, periods, payments, notes, history |
+| `POST /admin/community/members/:id/payments` | admin | Record a payment and its period |
+| `POST /admin/community/members/:id/periods/:periodId/void` | admin | Void a period (and optionally its payment) |
+| `POST /admin/community/members/:id/suspend` | admin | `{ mode: keep_past or block_all, reason }` |
+| `POST /admin/community/members/:id/revoke` | admin | `{ reason }` |
+| `POST /admin/community/members/:id/reactivate` | admin | Status follows the paid periods again |
+| `POST /admin/community/members/:id/notes` | admin | Private note |
+| `GET`, `PUT /admin/community/settings` | admin | Price, WhatsApp, texts, limits |
+| `GET /admin/community/audit-log` | admin | Every admin change |
+
+Access is enforced on the server: a member sees posts published on or
+before her access cutoff (the end of her last paid period, or the
+suspension time when suspended with past content kept).
 
 ### Private storage
 
