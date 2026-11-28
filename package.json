@@ -9,7 +9,11 @@
     "lint:fix": "eslint src --ext .ts --fix",
     "format": "prettier --write src",
     "format:check": "prettier --check src",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "migrate": "tsx scripts/migrate.ts up",
+    "migrate:status": "tsx scripts/migrate.ts status",
+    "migrate:down": "tsx scripts/migrate.ts down",
+    "setup:storage": "tsx scripts/setup-storage.ts"
   },
   "dependencies": {
     "@clerk/backend": "^2.33.2",
@@ -19,6 +23,7 @@
     "dotenv": "^16.6.1",
     "express": "^4.22.1",
     "express-async-errors": "^3.1.1",
+    "express-rate-limit": "^8.7.5",
     "googleapis": "^171.4.0",
     "helmet": "^7.1.0",
     "morgan": "^1.10.0",

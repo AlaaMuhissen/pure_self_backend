@@ -187,6 +187,12 @@ DEFAULT_CURRENCY=JD
 ALLOWED_ORIGINS=https://pure-self.vercel.app
 PORT=8080
 NODE_ENV=development
+TRUST_PROXY=1            # 0 when running without a reverse proxy
+
+# Community module
+CRON_SECRET=...          # at least 24 random characters
+COMMUNITY_BUCKET=community-private
+PUBLIC_APP_URL=https://pure-self.vercel.app
 ```
 
 ### Run
@@ -197,6 +203,47 @@ npm run build      # compile to dist/
 npm start          # run the build
 npm run lint       # ESLint
 npm run typecheck  # tsc --noEmit
+```
+
+---
+
+## Community module
+
+The paid community (posts, videos, comments, memberships) lives in its own
+`community_*` tables and does not change any existing table.
+
+### Database migrations
+
+New tables are versioned in [`migrations/`](migrations) as `NNN_name.up.sql`
+with a matching `.down.sql`. Applied files are recorded in
+`public.schema_migrations`.
+
+```bash
+npm run migrate:status   # what is applied and what is pending
+npm run migrate          # apply pending migrations
+npm run migrate:down     # roll back the most recent one
+```
+
+Never edit a migration that has been applied; add a new one. The runner
+refuses to continue if an applied file changed.
+
+### Private storage
+
+```bash
+npm run setup:storage    # creates the private community bucket (safe to re-run)
+```
+
+### Scheduler
+
+Scheduled posts, membership expiry and playback session cleanup run when
+`POST /internal/cron/community` is called with
+`Authorization: Bearer $CRON_SECRET`. Set up an external cron (for example
+[cron-job.org](https://cron-job.org)) to call it every 5 minutes. Every step is
+idempotent, so a missed or repeated call is harmless.
+
+```bash
+curl -X POST https://<api-host>/internal/cron/community \
+  -H "Authorization: Bearer $CRON_SECRET"
 ```
 
 ---
