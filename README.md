@@ -2,9 +2,9 @@
 
 <img src="https://raw.githubusercontent.com/AlaaMuhissen/pure_self/main/public/ana_logo_2.jpeg" alt="ANA Logo" width="180" />
 
-# أنا — ANA · Backend API
+# أنا · ANA Backend API
 
-**The server powering a modern Arabic mental wellness platform**
+**REST API for an Arabic mental wellness platform**
 
 [![Status](https://img.shields.io/badge/status-live-brightgreen?style=flat-square)](https://pure-self.vercel.app/)
 [![Node](https://img.shields.io/badge/Node.js-18+-339933?style=flat-square&logo=node.js&logoColor=white)](https://nodejs.org)
@@ -13,241 +13,147 @@
 [![Supabase](https://img.shields.io/badge/Supabase-PostgreSQL-3ECF8E?style=flat-square&logo=supabase)](https://supabase.com)
 [![Clerk](https://img.shields.io/badge/Auth-Clerk-6C47FF?style=flat-square)](https://clerk.com)
 
-🌐 **[Live App](https://pure-self.vercel.app/)** &nbsp;·&nbsp; 💻 **[Frontend Repo](https://github.com/AlaaMuhissen/pure_self)**
+🌐 **[Live App](https://pure-self.vercel.app/)** · 💻 **[Frontend Repo](https://github.com/AlaaMuhissen/pure_self)**
 
 </div>
 
 ---
 
-## 🗺 Overview
+## Overview
 
-This is the REST API for **ANA** — a platform that connects Arabic-speaking women with certified mental health specialists and a curated self-development content library.
+The API behind **ANA**, a platform that connects Arabic-speaking women with mental health specialists and a self-development content library.
 
-The API handles authentication, booking management, content access control, session reports, specialist scheduling, and admin operations — all backed by PostgreSQL via Supabase and authenticated through Clerk.
-
----
-
-## 🏗 Architecture
-
-The codebase follows a strict **three-layer architecture** across every domain:
-
-```
-routes/       → wiring only (middleware + handler registration, no logic)
-controllers/  → request/response handling (validation, auth, HTTP shape)
-services/     → data access only (all SQL lives here, no HTTP logic)
-schemas/      → Zod validation schemas shared across layers
-lib/          → shared utilities (Supabase storage, multer, helpers)
-```
-
-This means:
-- **Routes** never touch the database
-- **Controllers** never write raw SQL
-- **Services** never know about `req` or `res`
+It handles authentication, content access control, reviews, booking with availability checks, specialist schedules and session reports, and admin operations. Data lives in PostgreSQL (Supabase); users authenticate with Clerk.
 
 ---
 
-## 🛠 Tech Stack
+## Architecture
+
+```
+routes/       wiring: middleware + handler registration
+controllers/  request/response: validation (Zod), auth checks, HTTP shape
+services/     data access: SQL lives here
+schemas/      Zod schemas
+middleware/   Clerk guards + global error handler
+libs/         storage uploads, Google Calendar, email, auth helpers
+config/       environment-driven settings
+db/           pg pool, Supabase client, transaction helper
+```
+
+- SQL is kept in the service layer. The one small exception is `routes/admin/admin.reviews.routes.ts`, a read-only admin query.
+- Async errors are forwarded to one error handler (`express-async-errors`), so a failing query returns a JSON error instead of crashing the process.
+- Multi-step writes run through `withTransaction`, which always rolls back on error and releases the connection.
+
+### Access rules
+
+| Who | Can |
+|---|---|
+| Anyone | List published content (preview fields only), read reviews and ratings, see specialists, see busy times for booking |
+| Signed-in user | Full content when it's free, subscribed, or granted; review content she can access; book, view and cancel her own bookings; read her reports' recommendations |
+| Specialist | Full content; manage her schedule, bookings, patients and session reports |
+| Admin | Content CRUD, user subscriptions and per-content access, reviews moderation, landing page, specialists, bookings |
+
+Booking rules (server-side): the specialist must exist and be available, the slot must be in the future, at most 3 hours long, and must not overlap an active booking or a schedule block. A user can hold at most 3 future pending bookings. Bookings for the same specialist are serialised with a row lock, so two people can't take the same slot.
+
+---
+
+## Tech Stack
 
 | Technology | Purpose |
 |---|---|
 | Node.js 18 + TypeScript | Runtime + type safety |
 | Express 4 | HTTP server and routing |
-| PostgreSQL (via Supabase) | Primary database (`pg` pool for raw SQL) |
-| Supabase Storage | File storage (PDFs, cover images) |
-| Clerk | Authentication and JWT verification |
-| Zod | Runtime request validation |
-| Multer | Multipart file upload handling |
-| Google Calendar API | Calendar event creation on booking confirmation |
-| Nodemailer | Booking confirmation emails |
+| PostgreSQL (Supabase) | Database (`pg` pool for SQL) |
+| Supabase Storage | PDFs and cover images |
+| Clerk | Authentication |
+| Zod | Request validation |
+| Multer | Multipart uploads |
+| Google Calendar API | Calendar event on booking confirmation |
+| Nodemailer | Confirmation emails with an ICS invitation |
 
 ---
 
-## 📁 Project Structure
+## API Endpoints
 
-```
-src/
-├── routes/
-│   ├── index.routes.ts           # Main router — mounts all domains
-│   ├── content.routes.ts
-│   ├── bookings.routes.ts
-│   ├── me.routes.ts
-│   ├── patient.routes.ts
-│   ├── progress.routes.ts
-│   ├── specialists.routes.ts
-│   ├── specialistProfile.routes.ts
-│   ├── specialistSchedule.routes.ts
-│   ├── specialistSelf.routes.ts
-│   ├── sessions.routes.ts
-│   ├── whychooseus.routes.ts
-│   ├── landingcontent.routes.ts
-│   └── admin/
-│       ├── admin.content.routes.ts
-│       └── admin.users.routes.ts
-│
-├── controllers/
-│   ├── content.controller.ts
-│   ├── reviews.controller.ts
-│   ├── bookings.controller.ts
-│   ├── me.controller.ts
-│   ├── patient.controller.ts
-│   ├── progress.controller.ts
-│   ├── specialists.controller.ts
-│   ├── specialistProfile.controller.ts
-│   ├── specialistSchedule.controller.ts
-│   ├── specialistSelf.controller.ts
-│   ├── sessionReports.controller.ts
-│   ├── whyChooseUs.controller.ts
-│   ├── landing.controller.ts
-│   ├── users.controller.ts
-│   └── admin/
-│       ├── content.controller.ts
-│       ├── users.controller.ts
-│       ├── bookings.controller.ts
-│       └── stats.controller.ts
-│
-├── services/
-│   ├── content.service.ts
-│   ├── reviews.service.ts
-│   ├── bookings.service.ts
-│   ├── me.service.ts
-│   ├── patient.service.ts
-│   ├── progress.service.ts
-│   ├── specialists.service.ts
-│   ├── specialistProfile.service.ts
-│   ├── specialistSchedule.service.ts
-│   ├── sessionReports.service.ts
-│   ├── whyChooseUs.service.ts
-│   ├── landing.service.ts
-│   ├── users.service.ts
-│   └── admin/
-│       ├── content.service.ts
-│       ├── users.service.ts
-│       ├── bookings.service.ts
-│       └── stats.service.ts
-│
-├── schemas/                      # Zod schemas
-│   ├── content.schema.ts
-│   ├── specialists.schema.ts
-│   ├── specialistSchedule.schema.ts
-│   ├── sessionReports.schema.ts
-│   ├── progress.schema.ts
-│   ├── patient.schema.ts
-│   └── user.schema.ts
-│
-├── lib/                          # Shared utilities
-│   ├── supabase-storage.ts       # Multer config + Supabase upload helper
-│   └── content-upload.ts         # PDF upload config
-│
-├── middleware/
-│   ├── clerkAuth.middleware.ts
-│   └── auth.middleware.ts
-│
-├── config/
-│   └── clerk.ts
-│
-├── db/
-│   └── supabase.ts               # pg Pool + Supabase client
-│
-└── libs/
-    ├── user.ts                   # assertAdmin, getDbUserId
-    ├── googleCalendar.ts         # Calendar event helpers
-    └── mailer.ts                 # Email helpers
-```
-
----
-
-## 🔌 API Endpoints
+No path prefix: routes are mounted at the root (for example `GET /content`).
 
 ### Public
 | Method | Path | Description |
 |---|---|---|
-| `GET` | `/api/health` | Health check |
-| `GET` | `/api/content` | List content with filters |
-| `GET` | `/api/content/:id` | Get content item (access-gated) |
-| `GET` | `/api/specialist` | List available specialists |
-| `GET` | `/api/specialist/:userId` | Get specialist public profile |
-| `GET` | `/api/specialist/:userId/bookings` | Specialist day availability |
-| `GET` | `/api/why-choose-us` | Landing "why choose us" cards |
-| `GET` | `/api/landing/quote` | Landing page quote |
-| `GET` | `/api/landing/why` | Landing why-cards |
+| `GET` | `/health` | Health check |
+| `GET` | `/content` | Published content (`type`, `q`, `freeOnly`, `limit`, `offset`) |
+| `GET` | `/content/ratings` | Average rating + count for every item |
+| `GET` | `/content/:id` | Preview; full item + details when the caller has access |
+| `GET` | `/content/:id/reviews` | Reviews + stats |
+| `GET` | `/specialist` | Available specialists |
+| `GET` | `/specialist/:userId` | Specialist public profile |
+| `GET` | `/bookings/specialist/:id/day?date=` | Busy times for one day |
+| `GET` | `/why-choose-us` | Consultation page cards |
+| `GET` | `/landing/quote`, `/landing/why` | Landing page content |
 
-### Authenticated (any role)
+### Signed in
 | Method | Path | Description |
 |---|---|---|
-| `GET` | `/api/me` | Own profile (upserts from Clerk) |
-| `PATCH` | `/api/me` | Update own profile |
-| `GET` | `/api/me/access` | Own role + subscription status |
-| `POST` | `/api/bookings` | Create a booking |
-| `GET` | `/api/bookings/my` | My bookings |
-| `GET` | `/api/bookings/:id` | Get one booking |
-| `PATCH` | `/api/bookings/:id/cancel` | Cancel own booking |
-| `GET` | `/api/content/:id/reviews` | List reviews |
-| `POST` | `/api/content/:id/reviews` | Submit a review |
-| `PUT` | `/api/content/:id/reviews/mine` | Edit own review |
-| `DELETE` | `/api/content/:id/reviews/mine` | Delete own review |
-| `POST` | `/api/progress` | Upsert content progress |
-| `GET` | `/api/progress/continue` | "Continue watching" list |
-| `GET` | `/api/content/:id/progress` | Progress for one item |
-| `GET` | `/api/content/:id/history` | History timeline |
-| `GET` | `/api/patient/profile` | Own patient profile |
-| `PATCH` | `/api/patient/profile` | Update own patient profile |
-| `GET` | `/api/patient/reports` | Own session reports |
-| `GET` | `/api/patient/reports/:id` | One session report |
+| `GET` | `/me` | Own profile (creates the user row on first sign-in) |
+| `PATCH` | `/me` | Update name / username / image |
+| `GET` | `/me/access` | Role + subscription |
+| `GET` | `/me/content-access` | Content ids granted to me |
+| `POST` | `/content/:id/reviews` | Add a review |
+| `PUT` / `DELETE` | `/content/:id/reviews/mine` | Edit / delete own review |
+| `POST` | `/progress` | Save progress for an item |
+| `GET` | `/progress/continue` | Continue where I left off |
+| `GET` | `/progress/:contentId` | Progress for one item |
+| `GET` | `/progress/:contentId/history` | Progress timeline |
+| `POST` | `/bookings` | Book a session |
+| `GET` | `/bookings/my` | My bookings |
+| `GET` | `/bookings/:id` | One booking (owner, specialist or admin) |
+| `PATCH` | `/bookings/:id/cancel` | Cancel a future booking |
+| `GET` / `PATCH` | `/patient/profile` | Own session link |
+| `GET` | `/patient/reports`, `/patient/reports/:id` | Own reports (recommendations) |
 
 ### Specialist
 | Method | Path | Description |
 |---|---|---|
-| `GET` | `/api/me/specialist-profile` | Own specialist profile |
-| `PATCH` | `/api/me/specialist-profile` | Update own specialist profile |
-| `GET` | `/api/sessions/bookings` | Own bookings list |
-| `PATCH` | `/api/sessions/bookings/:id` | Update booking status |
-| `GET` | `/api/specialistSchedules/schedule` | Weekly schedule view |
-| `GET` | `/api/specialistSchedules/schedule/blocks` | Availability blocks |
-| `POST` | `/api/specialistSchedules/schedule/blocks` | Add availability block |
-| `DELETE` | `/api/specialistSchedules/schedule/blocks/:id` | Remove block |
-| `GET` | `/api/specialist/patients` | My patients list |
-| `GET` | `/api/specialist/patients/:id` | One patient detail |
-| `PATCH` | `/api/specialist/patients/:id/profile` | Update patient profile |
-| `GET` | `/api/specialist/patients/:id/reports` | Patient reports |
-| `POST` | `/api/specialist/patients/:id/reports` | Create report |
-| `PATCH` | `/api/specialist/reports/:id` | Edit report |
-| `DELETE` | `/api/specialist/reports/:id` | Delete report |
+| `GET` / `PATCH` | `/me/specialist-profile` | Own bio, tags, price, availability |
+| `GET` | `/sessions/bookings` | Own bookings |
+| `PATCH` | `/bookings/:id/status` | Confirm / reject / cancel / complete (also at `/sessions/bookings/:id`) |
+| `GET` | `/specialistSchedules/schedule?from=&to=` | Bookings grouped by day |
+| `GET` / `POST` | `/specialistSchedules/schedule/blocks` | Availability blocks |
+| `DELETE` | `/specialistSchedules/schedule/blocks/:id` | Remove a block |
+| `GET` | `/specialist/patients`, `/specialist/patients/:id` | My patients |
+| `PATCH` | `/specialist/patients/:id/profile` | Patient notes / session link |
+| `GET` / `POST` | `/specialist/patients/:id/reports` | Reports for a patient |
+| `GET` / `PATCH` / `DELETE` | `/specialist/reports/:id` | One report |
+| `POST` / `PATCH` / `DELETE` | `/why-choose-us[/:id]` | Consultation page cards (also admin) |
 
 ### Admin
 | Method | Path | Description |
 |---|---|---|
-| `GET` | `/api/admin/content` | List all content |
-| `POST` | `/api/admin/content` | Create content item |
-| `GET` | `/api/admin/content/:id` | Get content with details |
-| `PATCH` | `/api/admin/content/:id` | Partial update |
-| `PUT` | `/api/admin/content/:id` | Full replace |
-| `DELETE` | `/api/admin/content/:id` | Delete content |
-| `GET` | `/api/admin/users/search` | Search users |
-| `PATCH` | `/api/admin/users/:id/subscription` | Toggle subscription |
-| `POST` | `/api/admin/users/:id/content/:contentId/access` | Grant content access |
-| `DELETE` | `/api/admin/users/:id/content/:contentId/access` | Revoke content access |
-| `GET` | `/api/admin/bookings` | All bookings |
-| `PATCH` | `/api/admin/bookings/:id/status` | Override booking status |
-| `DELETE` | `/api/admin/bookings/:id` | Delete booking |
-| `GET` | `/api/me/stats/subscribers` | Active subscriber count |
-| `GET` | `/api/me/stats/today-sessions` | Today's session count |
-| `PATCH` | `/api/landing/quote` | Update landing quote |
-| `POST` | `/api/landing/why` | Add why-card |
-| `PATCH` | `/api/landing/why/reorder` | Bulk reorder why-cards |
-| `PATCH` | `/api/landing/why/:id` | Update why-card |
-| `DELETE` | `/api/landing/why/:id` | Delete why-card |
+| `GET` / `POST` | `/admin/content` | List (incl. drafts) / create |
+| `GET` / `PATCH` / `PUT` / `DELETE` | `/admin/content/:id` | One item |
+| `GET` | `/admin/users/search?q=` | Search users |
+| `PATCH` | `/admin/users/:id/subscription` | Toggle subscription |
+| `GET` / `PATCH` | `/admin/users/:userId/content-access` | Per-content access |
+| `POST` / `DELETE` | `/admin/users/:userId/content/:contentId/access` | Grant / revoke |
+| `GET` | `/admin/reviews` | All reviews |
+| `DELETE` | `/content/:id/reviews/:reviewId` | Delete any review |
+| `GET` / `PATCH` / `DELETE` | `/admin/bookings[/:id[/status]]` | Bookings |
+| `GET` / `POST` / `PATCH` / `DELETE` | `/admin/specialists[/:userId]` | Specialist profiles (sets the role) |
+| `GET` | `/me/stats/subscribers`, `/me/stats/today-sessions` | Dashboard counters |
+| `PATCH` | `/landing/quote` | Landing quote |
+| `POST` / `PATCH` / `DELETE` | `/landing/why[/:id]`, `PATCH /landing/why/reorder` | Landing cards |
 
 ---
 
-## ⚙️ Getting Started
+## Getting Started
 
 ### Prerequisites
-- Node.js ≥ 18
-- A Supabase project with the ANA schema applied
+- Node.js 18+
+- A Supabase project with the ANA schema
 - A Clerk application
-- Google Cloud project with Calendar API enabled (for booking confirmations)
+- A Google Cloud service account with Calendar access (optional: bookings still confirm without it)
 
-### 1. Clone and install
+### Install
 
 ```bash
 git clone https://github.com/AlaaMuhissen/pure_self_backend.git
@@ -255,74 +161,47 @@ cd pure_self_backend
 npm install
 ```
 
-### 2. Environment variables
-
-Create `.env` in the project root:
+### Environment variables (`.env`)
 
 ```env
 # Database
 DATABASE_URL=postgresql://...
 SUPABASE_URL=https://your-project.supabase.co
-SUPABASE_SERVICE_ROLE_KEY=eyJ...
+SUPABASE_SERVICE_ROLE_KEY=...
 
 # Auth
-CLERK_SECRET_KEY=sk_live_...
-CLERK_PUBLISHABLE_KEY=pk_live_...
+CLERK_SECRET_KEY=sk_...
+CLERK_PUBLISHABLE_KEY=pk_...
 
-# Storage
-SUPABASE_STORAGE_BUCKET=content-files
+# Email (Gmail app password)
+MAIL_USER=...
+MAIL_PASS=...
 
 # Google Calendar
-GOOGLE_CLIENT_ID=...
-GOOGLE_CLIENT_SECRET=...
-GOOGLE_REDIRECT_URI=...
-GOOGLE_REFRESH_TOKEN=...
+GOOGLE_SERVICE_ACCOUNT_JSON={"type":"service_account",...}
+GOOGLE_CALENDAR_ID=your-calendar@gmail.com
 
-# Email
-SMTP_HOST=...
-SMTP_PORT=...
-SMTP_USER=...
-SMTP_PASS=...
-
-# Server
-PORT=3000
+# Settings (optional, defaults shown)
+APP_TIMEZONE=Asia/Riyadh
+DEFAULT_CURRENCY=JD
+ALLOWED_ORIGINS=https://pure-self.vercel.app
+PORT=8080
 NODE_ENV=development
 ```
 
-### 3. Run
+### Run
 
 ```bash
-# Development
-npm run dev
-
-# Production build
-npm run build
-npm start
+npm run dev        # development (tsx watch)
+npm run build      # compile to dist/
+npm start          # run the build
+npm run lint       # ESLint
+npm run typecheck  # tsc --noEmit
 ```
-
-The API will be available at `http://localhost:3000`.
 
 ---
 
-## 🔐 Authentication
-
-All protected routes use Clerk JWT verification via the `clerkAuth` middleware. The middleware attaches `req.auth` with:
-
-```typescript
-{
-  clerkUserId: string   // Clerk's user ID
-  userId:      string   // internal DB UUID
-  role:        "user" | "specialist" | "admin"
-}
-```
-
-Admin routes additionally call `assertAdmin(clerkId)` which verifies the `role` field in the local `users` table.
-
----
-
-## 📦 Content Types
-
-The platform supports four content types, each with a type-specific details table:
+## Content Types
 
 | Type | Details table | Extra fields |
 |---|---|---|
@@ -331,17 +210,10 @@ The platform supports four content types, each with a type-specific details tabl
 | `article` | `content_article_details` | `source_url`, `reading_minutes`, `author`, `pdf_url` |
 | `session` | `content_session_details` | `therapist_id`, `session_minutes`, `meeting_type` |
 
-File uploads (PDFs and cover images) are stored in Supabase Storage under the `content-files` bucket and referenced by public URL.
+Files are stored in the `content-files` Supabase Storage bucket.
 
 ---
 
-## 📄 License
+## License
 
-Private — all rights reserved © 2025 ANA
-
----
-
-<div align="center">
-  <p>Built with ❤️ for Arabic-speaking women</p>
-  <p><strong>أنا — لأنكِ تستحقين</strong></p>
-</div>
+Private, all rights reserved © 2025 ANA

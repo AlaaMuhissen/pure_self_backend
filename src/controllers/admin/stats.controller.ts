@@ -1,44 +1,24 @@
 /**
  * @file admin/stats.controller.ts
- * @description
- *   Request handlers for admin dashboard statistics.
- *   All handlers assert admin privileges before returning data.
+ * @description Admin dashboard counters (mounted under /me/stats/*).
  */
 
 import type { Response } from "express";
 import type { AuthedRequest } from "../../middleware/clerkAuth.middleware";
-import { assertAdmin } from "../../libs/user";
 import { countActiveSubscribers, countTodaySessions } from "../../services/admin/stats.service";
 
-/**
- * GET /admin/stats/subscribers
- * Returns the total number of users with an active subscription.
- */
-export async function getSubscriberStatsHandler(req: AuthedRequest, res: Response) {
-  try {
-    const clerkId = req.auth!.clerkUserId;
-    await assertAdmin(clerkId);
-
-    const total = await countActiveSubscribers();
-    return res.json({ ok: true, total });
-  } catch (e: any) {
-    return res.status(400).json({ error: e?.message ?? "Bad request" });
-  }
+function isAdmin(req: AuthedRequest) {
+  return req.auth?.role === "admin";
 }
 
-/**
- * GET /admin/stats/today-sessions
- * Returns the number of confirmed/completed sessions scheduled for today
- * (Asia/Jerusalem timezone).
- */
-export async function getTodaySessionsStatsHandler(req: AuthedRequest, res: Response) {
-  try {
-    const clerkId = req.auth!.clerkUserId;
-    await assertAdmin(clerkId);
+/** GET /me/stats/subscribers */
+export async function getSubscriberStatsHandler(req: AuthedRequest, res: Response) {
+  if (!isAdmin(req)) return res.status(403).json({ error: "Admins only" });
+  return res.json({ ok: true, total: await countActiveSubscribers() });
+}
 
-    const total = await countTodaySessions();
-    return res.json({ ok: true, total });
-  } catch (e: any) {
-    return res.status(400).json({ error: e?.message ?? "Bad request" });
-  }
+/** GET /me/stats/today-sessions: confirmed/completed sessions today (APP_TIMEZONE) */
+export async function getTodaySessionsStatsHandler(req: AuthedRequest, res: Response) {
+  if (!isAdmin(req)) return res.status(403).json({ error: "Admins only" });
+  return res.json({ ok: true, total: await countTodaySessions() });
 }

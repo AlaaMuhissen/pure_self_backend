@@ -1,171 +1,97 @@
 /**
  * @file content.controller.ts
  * @description
- *   Request handlers for public content browsing and admin CRUD.
- *
- *   Handlers validate input, delegate to `content.service` for DB work, and
- *   to `content-access.controller` for access-gating on the detail view.
- *   No SQL lives here.
+ *   Public content browsing. Only published items are listed, and the list
+ *   never includes `content_body`. The full body and the type-specific
+ *   details (video URL, PDF URL, ...) are returned by GET /content/:id only
+ *   when the caller has access.
  */
 
 import type { Response } from "express";
+import { z } from "zod";
 import type { AuthedRequest } from "../middleware/clerkAuth.middleware";
-import { canAccessContent } from "./content-access.controller";
-import { createSchema } from "../schemas/content.schema";
+import { canAccessContent } from "../services/contentAccess.service";
 import {
   listContent,
   getContentItem,
   getContentDetails,
-  createContentItem,
-  updateContentItem,
-  deleteContentItem,
-  uploadContentPdf,
+  listAllRatings,
 } from "../services/content.service";
-import {
-  getAppUserByClerkId as getReviewUser,
-} from "../services/reviews.service";
-
-// ─────────────────────────────────────────────────────────────────────────────
-// GET /content — list with filters
-// ─────────────────────────────────────────────────────────────────────────────
+import { getAppUserByClerkId } from "../services/reviews.service";
 
 const ALLOWED_TYPES = new Set(["video", "book", "article", "session"]);
 
+/** GET /content: published items only, without content_body. */
 export async function listContentHandler(req: AuthedRequest, res: Response) {
-  try {
-    const type      = req.query.type      ? String(req.query.type)      : undefined;
-    const published = req.query.published ? String(req.query.published) : undefined;
-    const freeOnly  = req.query.freeOnly  ? String(req.query.freeOnly)  : undefined;
-    const q         = req.query.q         ? String(req.query.q)         : undefined;
+  const type = req.query.type ? String(req.query.type) : undefined;
+  const freeOnly = req.query.freeOnly ? String(req.query.freeOnly) : undefined;
+  const q = req.query.q ? String(req.query.q) : undefined;
 
-    const rawLimit  = Number(req.query.limit  ?? 20);
-    const rawOffset = Number(req.query.offset ?? 0);
-    const limit  = Number.isFinite(rawLimit)  ? Math.min(Math.max(rawLimit, 1), 100) : 20;
-    const offset = Number.isFinite(rawOffset) ? Math.max(rawOffset, 0)              : 0;
+  const rawLimit = Number(req.query.limit ?? 20);
+  const rawOffset = Number(req.query.offset ?? 0);
+  const limit = Number.isFinite(rawLimit) ? Math.min(Math.max(rawLimit, 1), 100) : 20;
+  const offset = Number.isFinite(rawOffset) ? Math.max(rawOffset, 0) : 0;
 
-    if (type && !ALLOWED_TYPES.has(type)) {
-      return res.status(400).json({ error: "Invalid type" });
-    }
-
-    const rows = await listContent({ type, published, freeOnly, q, limit, offset });
-    return res.json({ success: true, data: rows, limit, offset });
-  } catch (e: any) {
-    console.error("PG ERROR:", e);
-    return res.status(500).json({
-      success: false,
-      error: "DB connection failed",
-      details: e?.errors?.map((x: any) => x?.message) ?? e?.message,
-    });
+  if (type && !ALLOWED_TYPES.has(type)) {
+    return res.status(400).json({ success: false, error: "Invalid type" });
   }
+
+  const rows = await listContent({ type, freeOnly, q, limit, offset });
+  return res.json({ success: true, data: rows, limit, offset });
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// POST /content — create
-// ─────────────────────────────────────────────────────────────────────────────
-
-export async function createContentHandler(req: AuthedRequest, res: Response) {
-  try {
-    const body = {
-      item:    JSON.parse(req.body.item),
-      details: req.body.details ? JSON.parse(req.body.details) : undefined,
-    };
-
-    const parsed = createSchema.safeParse(body);
-    if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten() });
-
-    const { item } = parsed.data;
-
-    let uploadedPdfUrl: string | null = null;
-    if ((item.type === "book" || item.type === "article") && req.file) {
-      uploadedPdfUrl = await uploadContentPdf(item.type, req.file);
-    }
-
-    const created = await createContentItem(parsed.data, uploadedPdfUrl);
-    return res.status(201).json({ item: created });
-  } catch (error) {
-    console.error(error);
-    return res.status(500).json({ error: "Failed to create content" });
-  }
+/** GET /content/ratings: rating summary for every content item in one call. */
+export async function listRatingsHandler(_req: AuthedRequest, res: Response) {
+  const items = await listAllRatings();
+  return res.json({ success: true, items });
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// GET /:id — single item with access-gated details
-// ─────────────────────────────────────────────────────────────────────────────
-
+/** GET /content/:id: preview for everyone, full item + details only with access. */
 export async function getContentHandler(req: AuthedRequest, res: Response) {
-  try {
-    const contentId = req.params.id;
+  const contentId = z.string().uuid().parse(req.params.id);
 
-    const item = await getContentItem(contentId);
-    if (!item) return res.status(404).json({ success: false, error: "Not found" });
+  const item = await getContentItem(contentId);
+  if (!item) return res.status(404).json({ success: false, error: "Not found" });
 
-    const preview = {
-      id:           item.id,
-      type:         item.type,
-      title:        item.title,
-      description:  item.description,
-      image_url:    item.image_url,
-      price:        item.price,
-      currency:     item.currency,
-      is_free:      item.is_free,
-      preview_body: item.preview_body,
-    };
+  const clerkUserId = req.auth?.clerkUserId;
+  const appUser = clerkUserId ? await getAppUserByClerkId(clerkUserId, true) : null;
+  const isAdmin = appUser?.role === "admin";
 
-    const clerkUserId = req.auth?.clerkUserId;
-    if (!clerkUserId) {
-      return res.status(200).json({ success: true, access: false, reason: "unauthenticated", item: preview });
-    }
-
-    const appUser = await getReviewUser(clerkUserId);
-    if (!appUser) {
-      return res.status(200).json({ success: true, access: false, reason: "user_not_registered", item: preview });
-    }
-
-    const hasAccess = await canAccessContent(appUser.id, contentId);
-    if (!hasAccess) {
-      return res.status(200).json({ success: true, access: false, reason: "no_access", item: preview });
-    }
-
-    const details = await getContentDetails(contentId, item.type);
-    return res.status(200).json({ success: true, access: true, item, details });
-  } catch (e: any) {
-    console.error("GET CONTENT DETAILS ERROR:", e);
-    return res.status(500).json({ success: false, error: "Failed to load content", details: e?.message });
+  // Drafts are only visible to admins
+  if (!item.is_published && !isAdmin) {
+    return res.status(404).json({ success: false, error: "Not found" });
   }
-}
 
-// ─────────────────────────────────────────────────────────────────────────────
-// PATCH /:id — partial update
-// ─────────────────────────────────────────────────────────────────────────────
+  const preview = {
+    id: item.id,
+    type: item.type,
+    title: item.title,
+    description: item.description,
+    image_url: item.image_url,
+    price: item.price,
+    currency: item.currency,
+    is_free: item.is_free,
+    preview_body: item.preview_body,
+    is_published: item.is_published,
+    created_at: item.created_at,
+  };
 
-export async function patchContentHandler(req: AuthedRequest, res: Response) {
-  try {
-    await updateContentItem(req.params.id, req.body, false);
-    return res.json({ ok: true });
-  } catch (e: any) {
-    return res.status(400).json({ error: e.message });
+  // Session details (duration, meeting type) are not secret: they describe the offer
+  const publicDetails =
+    item.type === "session" ? await getContentDetails(contentId, item.type) : null;
+
+  if (!clerkUserId) {
+    return res.json({ success: true, access: false, reason: "unauthenticated", item: preview, details: publicDetails });
   }
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// PUT /:id — full replace
-// ─────────────────────────────────────────────────────────────────────────────
-
-export async function putContentHandler(req: AuthedRequest, res: Response) {
-  try {
-    await updateContentItem(req.params.id, req.body, true);
-    return res.json({ ok: true });
-  } catch (e: any) {
-    return res.status(400).json({ error: e.message });
+  if (!appUser) {
+    return res.json({ success: true, access: false, reason: "user_not_registered", item: preview, details: publicDetails });
   }
-}
 
-// ─────────────────────────────────────────────────────────────────────────────
-// DELETE /:id
-// ─────────────────────────────────────────────────────────────────────────────
+  const hasAccess = await canAccessContent(appUser.id, contentId);
+  if (!hasAccess) {
+    return res.json({ success: true, access: false, reason: "no_access", item: preview, details: publicDetails });
+  }
 
-export async function deleteContentHandler(req: AuthedRequest, res: Response) {
-  const deletedId = await deleteContentItem(req.params.id);
-  if (!deletedId) return res.status(404).json({ error: "Not found" });
-  return res.json({ ok: true, id: deletedId });
+  const details = publicDetails ?? (await getContentDetails(contentId, item.type));
+  return res.json({ success: true, access: true, item, details });
 }

@@ -1,4 +1,15 @@
 import nodemailer from 'nodemailer';
+import { APP_TIMEZONE } from '../config/app';
+
+/** Escapes user-provided text before putting it in HTML. */
+function escapeHtml(v: string) {
+  return v.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
+}
+
+/** ICS text values must escape backslash, comma, semicolon and newlines. */
+function icsText(v: string) {
+  return v.replace(/\\/g, '\\\\').replace(/[,;]/g, (c) => `\\${c}`).replace(/\n/g, '\\n');
+}
 
 const transporter = nodemailer.createTransport({
   service: 'gmail',
@@ -9,8 +20,7 @@ const transporter = nodemailer.createTransport({
 });
 
 transporter.verify((error) => {
-  if (error) console.error("❌ Mail transporter error:", error);
-  else console.log("✅ Mail transporter ready");
+  if (error) console.error("Mail transporter error:", error);
 });
 
 function generateICS({
@@ -39,7 +49,7 @@ function generateICS({
     : '';
 
   const locationLine = meetUrl ? `LOCATION:${meetUrl}` : '';
-  const descLine = meetUrl ? `${description}\\nرابط الجلسة: ${meetUrl}` : description;
+  const descLine = meetUrl ? `${description}\nرابط الجلسة: ${meetUrl}` : description;
 
   return [
     'BEGIN:VCALENDAR',
@@ -51,8 +61,8 @@ function generateICS({
     `DTSTAMP:${fmt(new Date().toISOString())}`,
     `DTSTART:${fmt(startsAt)}`,
     `DTEND:${fmt(endsAt)}`,
-    `SUMMARY:${summary}`,
-    `DESCRIPTION:${descLine}`,
+    `SUMMARY:${icsText(summary)}`,
+    `DESCRIPTION:${icsText(descLine)}`,
     locationLine,
     `ORGANIZER;CN=PureSelf:mailto:${organizerEmail}`,
     attendeeLine,
@@ -66,7 +76,7 @@ function formatArabicDateTime(dt: string) {
   const date = new Date(dt);
   
   const datePart = date.toLocaleDateString('ar-SA', { 
-    timeZone: 'Asia/Riyadh',
+    timeZone: APP_TIMEZONE,
     weekday: 'long',
     year:    'numeric',
     month:   'long',
@@ -74,7 +84,7 @@ function formatArabicDateTime(dt: string) {
   });
 
   const timePart = date.toLocaleTimeString('ar-SA', {
-    timeZone: 'Asia/Riyadh',
+    timeZone: APP_TIMEZONE,
     hour:   '2-digit',
     minute: '2-digit',
     hour12: true,
@@ -89,7 +99,8 @@ export async function sendBookingConfirmation({
   startsAt,
   endsAt,
   meetUrl,
-  specialistName, 
+  specialistName,
+  specialistEmail,
 }: {
   eventId:      string;
   patientEmail: string | null;
@@ -98,9 +109,10 @@ export async function sendBookingConfirmation({
   endsAt:       string;
   meetUrl:      string | null;
   specialistName?: string;
+  specialistEmail?: string | null;
 }) {
-//   const start = new Date(startsAt).toLocaleString('ar-SA', { timeZone: 'Asia/Riyadh' });
-//   const end   = new Date(endsAt).toLocaleString('ar-SA',   { timeZone: 'Asia/Riyadh' });
+  const safePatient    = escapeHtml(patientName ?? '');
+  const safeSpecialist = specialistName ? escapeHtml(specialistName) : '';
   const { datePart: startDate, timePart: startTime } = formatArabicDateTime(startsAt);
   const { timePart: endTime } = formatArabicDateTime(endsAt);
   const meetLine = meetUrl ? `\nرابط الجلسة: ${meetUrl}` : '';
@@ -109,8 +121,8 @@ export async function sendBookingConfirmation({
   if (patientEmail) {
     const ics = generateICS({
       eventId,
-      summary:        `جلسة مع المختصة ${specialistName ? ` ${specialistName}` : ''}`,
-      description:    `جلسة استشارة مع المختصة ${specialistName ? ` ${specialistName}` : ''}`,
+      summary:        `جلسة مع المختصة ${specialistName ?? ''}`.trim(),
+      description:    `جلسة استشارة مع المختصة ${specialistName ?? ''}`.trim(),
       startsAt,
       endsAt,
       organizerEmail: process.env.MAIL_USER!,
@@ -121,13 +133,13 @@ export async function sendBookingConfirmation({
    await transporter.sendMail({
         from:    `"PureSelf" <${process.env.MAIL_USER}>`,
         to:      patientEmail,
-        subject: ` ${specialistName ? ` ${specialistName}` : ''} تأكيد جلستك مع المختصة`,
+        subject: `تأكيد جلستك مع المختصة ${specialistName ?? ''}`.trim(),
         html: `
             <div dir="rtl" style="font-family: 'Segoe UI', Tahoma, Arial, sans-serif; font-size: 15px; color: #2d1a0e; background: #fdf9f4; padding: 32px; border-radius: 12px; max-width: 480px; margin: auto;">
-            <h2 style="color: #4a2c1a; margin-bottom: 8px;">${specialistName ? ` ${specialistName}` : ''} تأكيد جلستك مع المختصة</h2>
+            <h2 style="color: #4a2c1a; margin-bottom: 8px;">تأكيد جلستك مع المختصة ${safeSpecialist}</h2>
             <hr style="border: none; border-top: 1px solid rgba(74,44,26,0.15); margin-bottom: 20px;" />
             
-            <p>مرحباً <strong>${patientName}</strong>،</p>
+            <p>مرحباً <strong>${safePatient}</strong>،</p>
             <p>تم تأكيد جلستك بنجاح ✅</p>
 
             <div style="background: white; border: 1px solid rgba(74,44,26,0.12); border-radius: 10px; padding: 16px; margin: 20px 0;">
@@ -161,7 +173,7 @@ export async function sendBookingConfirmation({
 
   await transporter.sendMail({
     from:    `"PureSelf" <${process.env.MAIL_USER}>`,
-    to:      'Pureself11@gmail.com',
+    to:      specialistEmail || process.env.MAIL_USER!,
     subject: `جلسة مؤكدة مع ${patientName}`,
     text:    `تم تأكيد جلسة مع ${patientName}.\n\nالتاريخ : ${startDate}\nالوقت: ${startTime} - ${endTime}${meetLine}`,
     icalEvent: {

@@ -1,33 +1,21 @@
 /**
  * @file content.routes.ts
  * @description
- *   Public/admin content router — wiring only.
+ *   Public content browsing + reviews. Read-only for content: all content
+ *   writes go through the admin router (/admin/content), which checks the
+ *   admin role.
  *
- *   Mount in your Express app:
- *     app.use("/content", contentRouter);
- *
- *   ⚠️  ROUTE ORDER IS CRITICAL — preserved exactly from the original file:
- *
- *     1. Static/collection routes  (/, POST /)
- *     2. Reviews routes            (/:id/reviews*)
- *     3. Dynamic /:id routes        (GET/PATCH/PUT/DELETE /:id)
- *
- *   Reviews routes must come before the plain /:id handlers, otherwise
- *   Express would match "/:id/reviews" against "GET /:id" first and the
- *   review endpoints would never be reached. Do not reorder these blocks.
+ *   Route order: static paths (/ratings) and /:id/reviews* must be declared
+ *   before the plain /:id handler.
  */
 
 import { Router } from "express";
-import { clerkAuth }         from "../middleware/clerkAuth.middleware";
-import { optionalClerkAuth }  from "../middleware/optional auth.middleware";
-import { contentUpload }      from "../libs/content-upload";
+import { clerkAuth } from "../middleware/clerkAuth.middleware";
+import { optionalClerkAuth } from "../middleware/auth.middleware";
 import {
   listContentHandler,
-  createContentHandler,
+  listRatingsHandler,
   getContentHandler,
-  patchContentHandler,
-  putContentHandler,
-  deleteContentHandler,
 } from "../controllers/content.controller";
 import {
   getReviewsHandler,
@@ -39,30 +27,15 @@ import {
 
 const router = Router();
 
-// ─────────────────────────────────────────────────────────────────────────────
-// STATIC / COLLECTION ROUTES  (must come before /:id)
-// ─────────────────────────────────────────────────────────────────────────────
+router.get("/", listContentHandler);
+router.get("/ratings", listRatingsHandler);
 
-router.get ("/", listContentHandler);
-router.post("/", contentUpload.single("pdf"), createContentHandler);
+router.get("/:id/reviews", getReviewsHandler);
+router.post("/:id/reviews", clerkAuth, createReviewHandler);
+router.put("/:id/reviews/mine", clerkAuth, updateOwnReviewHandler);
+router.delete("/:id/reviews/mine", clerkAuth, deleteOwnReviewHandler);
+router.delete("/:id/reviews/:reviewId", clerkAuth, deleteReviewAsAdminHandler);
 
-// ─────────────────────────────────────────────────────────────────────────────
-// REVIEWS ROUTES  (/:id/reviews* — must come before plain /:id handlers)
-// ─────────────────────────────────────────────────────────────────────────────
-
-router.get   ("/:id/reviews",            getReviewsHandler);
-router.post  ("/:id/reviews",            clerkAuth, createReviewHandler);
-router.put   ("/:id/reviews/mine",       clerkAuth, updateOwnReviewHandler);
-router.delete("/:id/reviews/mine",       clerkAuth, deleteOwnReviewHandler);
-router.delete("/:id/reviews/:reviewId",  clerkAuth, deleteReviewAsAdminHandler);
-
-// ─────────────────────────────────────────────────────────────────────────────
-// DYNAMIC /:id ROUTES  (last, so they don't shadow the routes above)
-// ─────────────────────────────────────────────────────────────────────────────
-
-router.get   ("/:id", optionalClerkAuth, getContentHandler);
-router.patch ("/:id", patchContentHandler);
-router.put   ("/:id", putContentHandler);
-router.delete("/:id", deleteContentHandler);
+router.get("/:id", optionalClerkAuth, getContentHandler);
 
 export default router;

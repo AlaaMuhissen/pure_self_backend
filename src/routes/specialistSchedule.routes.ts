@@ -11,7 +11,7 @@
  */
 
 import { Router }      from "express";
-import { requireAuth } from "@clerk/express";
+import { requireSignedIn } from "../middleware/auth.middleware";
 import {
   getScheduleHandler,
   listScheduleBlocksHandler,
@@ -21,7 +21,7 @@ import {
 
 export const specialistScheduleRouter = Router();
 
-specialistScheduleRouter.get   ("/schedule",            requireAuth(), getScheduleHandler);
-specialistScheduleRouter.get   ("/schedule/blocks",     requireAuth(), listScheduleBlocksHandler);
-specialistScheduleRouter.post  ("/schedule/blocks",     requireAuth(), createScheduleBlockHandler);
-specialistScheduleRouter.delete("/schedule/blocks/:id", requireAuth(), deleteScheduleBlockHandler);
+specialistScheduleRouter.get   ("/schedule",            requireSignedIn, getScheduleHandler);
+specialistScheduleRouter.get   ("/schedule/blocks",     requireSignedIn, listScheduleBlocksHandler);
+specialistScheduleRouter.post  ("/schedule/blocks",     requireSignedIn, createScheduleBlockHandler);
+specialistScheduleRouter.delete("/schedule/blocks/:id", requireSignedIn, deleteScheduleBlockHandler);

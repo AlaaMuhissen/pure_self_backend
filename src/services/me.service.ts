@@ -31,7 +31,6 @@ function buildProfileUpdate(body: UpdateMyProfileInput): { setClause: string; va
   const fields: Array<keyof UpdateMyProfileInput> = [
     "name",
     "username",
-    "email",
     "palette_id",
     "profile_image",
   ];

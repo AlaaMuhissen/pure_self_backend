@@ -31,7 +31,7 @@ export async function searchUsers(q: string) {
        OR email    ILIKE $1
      ORDER BY created_at DESC
      LIMIT 20;`,
-    [`%${q}%`],
+    [`%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`],
   );
   return rows;
 }
@@ -49,7 +49,7 @@ export async function updateUserSubscription(
      SET subscription_active = $1,
          updated_at          = NOW()
      WHERE id = $2
-     RETURNING *;`,
+     RETURNING id, name, username, email, profile_image, subscription_active, role, created_at;`,
     [subscriptionActive, userId],
   );
   return rows[0] ?? null;

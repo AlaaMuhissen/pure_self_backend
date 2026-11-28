@@ -1,19 +1,8 @@
 /**
  * @file whyChooseUs.controller.ts
  * @description
- *   Request handlers for the "Why Choose Us" cards.
- *
- * ⚠️ PERMISSIONS NOTE — preserved from the original file, NOT fixed here:
- *   The router's own comment block says:
- *     POST/PATCH /:id  → admin only
- *     DELETE /:id      → specialist OR admin
- *   But every handler below actually checks `role !== "specialist"` and
- *   returns 403 otherwise — meaning admins currently CANNOT create, edit,
- *   or delete cards, only specialists can. This looks like a bug relative
- *   to the stated permissions, but the check is left exactly as-is to avoid
- *   changing behavior. If admins should also have access, change each
- *   `role !== "specialist"` check to something like
- *   `role !== "specialist" && role !== "admin"`.
+ *   "Why choose us" cards shown on the private-consultation page.
+ *   Public read; specialists and admins can create, edit and delete.
  */
 
 import type { Request, Response, NextFunction } from "express";
@@ -29,8 +18,12 @@ import {
   type UpdateCardInput,
 } from "../services/whyChooseUs.service";
 
+function canManage(role?: string) {
+  return role === "specialist" || role === "admin";
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
-// GET /why-choose-us  — public
+// GET /why-choose-us (public)
 // ─────────────────────────────────────────────────────────────────────────────
 
 export async function listCardsHandler(_req: Request, res: Response, next: NextFunction) {
@@ -43,7 +36,7 @@ export async function listCardsHandler(_req: Request, res: Response, next: NextF
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// POST /why-choose-us  — specialist only (see permissions note above)
+// POST /why-choose-us  (specialist or admin)
 // ─────────────────────────────────────────────────────────────────────────────
 
 export async function createCardHandler(req: Request, res: Response, next: NextFunction) {
@@ -52,7 +45,7 @@ export async function createCardHandler(req: Request, res: Response, next: NextF
     const role   = (req as AuthedRequest).auth?.role;
 
     if (!userId) return res.status(401).json({ error: "Unauthorized" });
-    if (role !== "specialist") return res.status(403).json({ error: "Specialist only" });
+    if (!canManage(role)) return res.status(403).json({ error: "Specialist or admin only" });
 
     const { icon, title, description, sort_order } = req.body as CreateCardInput;
 
@@ -67,7 +60,7 @@ export async function createCardHandler(req: Request, res: Response, next: NextF
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// PATCH /why-choose-us/:id  — specialist only (see permissions note above)
+// PATCH /why-choose-us/:id  (specialist or admin)
 // ─────────────────────────────────────────────────────────────────────────────
 
 export async function updateCardHandler(req: Request, res: Response, next: NextFunction) {
@@ -76,7 +69,7 @@ export async function updateCardHandler(req: Request, res: Response, next: NextF
     const role   = (req as AuthedRequest).auth?.role;
 
     if (!userId) return res.status(401).json({ error: "Unauthorized" });
-    if (role !== "specialist") return res.status(403).json({ error: "Specialist only" });
+    if (!canManage(role)) return res.status(403).json({ error: "Specialist or admin only" });
 
     const { id } = req.params;
     const patch  = req.body as UpdateCardInput;
@@ -95,7 +88,7 @@ export async function updateCardHandler(req: Request, res: Response, next: NextF
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// DELETE /why-choose-us/:id  — specialist only (see permissions note above)
+// DELETE /why-choose-us/:id  (specialist or admin)
 // ─────────────────────────────────────────────────────────────────────────────
 
 export async function deleteCardHandler(req: Request, res: Response, next: NextFunction) {
@@ -104,7 +97,7 @@ export async function deleteCardHandler(req: Request, res: Response, next: NextF
     const role   = (req as AuthedRequest).auth?.role;
 
     if (!userId) return res.status(401).json({ error: "Unauthorized" });
-    if (role !== "specialist") return res.status(403).json({ error: "Specialist only" });
+    if (!canManage(role)) return res.status(403).json({ error: "Specialist or admin only" });
 
     const { id } = req.params;
     const deletedId = await deleteCard(id);

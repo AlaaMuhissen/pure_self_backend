@@ -1,32 +1,28 @@
 /**
  * @file specialists.routes.ts
- * @description
- *   `specialistsRouter` — wiring only.
  *
- * ⚠️ ROUTE ORDER IS CRITICAL:
- *   `/:userId` and `/:userId/bookings` are catch-all single/double-segment
- *   routes. They MUST be declared AFTER all literal-segment routes like
- *   `/patients`, `/patients/:patientId`, `/patients/:patientId/profile`,
- *   `/patients/:patientId/reports`, `/reports/:id`, and `/bookings`,
- *   `/bookings/:id` — otherwise Express would match e.g. `GET /patients`
- *   against `GET /:userId` with `userId = "patients"` first.
+ *   Public:
+ *     GET    /specialist
+ *     GET    /specialist/:userId
+ *   Signed in:
+ *     GET    /specialist/:userId/bookings?date=   busy times for one day
+ *   Specialist only:
+ *     GET    /specialist/patients
+ *     GET    /specialist/patients/:patientId
+ *     PATCH  /specialist/patients/:patientId/profile
+ *     GET    /specialist/patients/:patientId/reports
+ *     POST   /specialist/patients/:patientId/reports
+ *     GET    /specialist/reports/:id
+ *     PATCH  /specialist/reports/:id
+ *     DELETE /specialist/reports/:id
+ *     GET    /specialist/bookings          (same as /sessions/bookings)
+ *     PATCH  /specialist/bookings/:id      (same handler as /bookings/:id/status)
  *
- *   The original file declared `/:userId` in TWO different positions across
- *   its two duplicate blocks — sometimes before, sometimes after the
- *   `/patients/*` routes. This file places all `/:userId*` routes LAST,
- *   which is the only ordering that works correctly for every route above it.
- *
- * ⚠️ DUPLICATE WITH specialistSelfRouter:
- *   `GET /bookings` and `PATCH /bookings/:id` below are functionally
- *   identical to `specialistSelfRouter`'s `GET /bookings` and
- *   `PATCH /bookings/:id` (see `specialistSelf.controller.ts`). If both
- *   routers are mounted at overlapping base paths, whichever is mounted
- *   FIRST in your app will handle these requests. Confirm only one is
- *   actually needed.
+ *   The catch-all /:userId routes must stay last.
  */
 
-import { Router }      from "express";
-import { requireAuth } from "@clerk/express";
+import { Router } from "express";
+import { requireSignedIn } from "../middleware/auth.middleware";
 import {
   listSpecialistsHandler,
   getSpecialistProfileHandler,
@@ -36,32 +32,29 @@ import {
   patchMyPatientProfileHandler,
   listMyPatientReportsHandler,
   createMyPatientReportHandler,
+  getMyReportHandler,
   patchMyReportHandler,
   deleteMyReportHandler,
-  listMyBookingsHandler,
-  patchMyBookingStatusHandler,
 } from "../controllers/specialists.controller";
+import { getSelfBookingsHandler } from "../controllers/specialistSelf.controller";
+import { updateBookingStatusHandler } from "../controllers/booking.controller";
 
 export const specialistsRouter = Router();
 
-// ── Patients (self-service) ──────────────────────────────────────────────────
-specialistsRouter.get   ("/patients",                          requireAuth(), listMyPatientsHandler);
-specialistsRouter.get   ("/patients/:patientId",               requireAuth(), getMyPatientHandler);
-specialistsRouter.patch ("/patients/:patientId/profile",       requireAuth(), patchMyPatientProfileHandler);
-specialistsRouter.get   ("/patients/:patientId/reports",       requireAuth(), listMyPatientReportsHandler);
-specialistsRouter.post  ("/patients/:patientId/reports",       requireAuth(), createMyPatientReportHandler);
+specialistsRouter.get("/patients", requireSignedIn, listMyPatientsHandler);
+specialistsRouter.get("/patients/:patientId", requireSignedIn, getMyPatientHandler);
+specialistsRouter.patch("/patients/:patientId/profile", requireSignedIn, patchMyPatientProfileHandler);
+specialistsRouter.get("/patients/:patientId/reports", requireSignedIn, listMyPatientReportsHandler);
+specialistsRouter.post("/patients/:patientId/reports", requireSignedIn, createMyPatientReportHandler);
 
-// ── Reports (self-service) ───────────────────────────────────────────────────
-specialistsRouter.patch ("/reports/:id", requireAuth(), patchMyReportHandler);
-specialistsRouter.delete("/reports/:id", requireAuth(), deleteMyReportHandler);
+specialistsRouter.get("/reports/:id", requireSignedIn, getMyReportHandler);
+specialistsRouter.patch("/reports/:id", requireSignedIn, patchMyReportHandler);
+specialistsRouter.delete("/reports/:id", requireSignedIn, deleteMyReportHandler);
 
-// ── Bookings (self-service) — see duplicate warning above ────────────────────
-specialistsRouter.get   ("/bookings",     requireAuth(), listMyBookingsHandler);
-specialistsRouter.patch ("/bookings/:id", requireAuth(), patchMyBookingStatusHandler);
+specialistsRouter.get("/bookings", requireSignedIn, getSelfBookingsHandler);
+specialistsRouter.patch("/bookings/:id", requireSignedIn, updateBookingStatusHandler);
 
-// ── Public listing ────────────────────────────────────────────────────────────
 specialistsRouter.get("/", listSpecialistsHandler);
 
-// ── Catch-all :userId routes — MUST be last ──────────────────────────────────
-specialistsRouter.get("/:userId/bookings", requireAuth(), getSpecialistDayBookingsHandler);
-specialistsRouter.get("/:userId",          getSpecialistProfileHandler);
+specialistsRouter.get("/:userId/bookings", requireSignedIn, getSpecialistDayBookingsHandler);
+specialistsRouter.get("/:userId", getSpecialistProfileHandler);

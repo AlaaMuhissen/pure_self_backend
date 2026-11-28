@@ -1,21 +1,22 @@
 /**
- * @file bookings.controller.ts
+ * @file booking.controller.ts
  * @description
- *   Request handlers for user-facing and specialist-facing booking endpoints.
+ *   User- and specialist-facing booking handlers.
  *
- *   Handlers validate input, enforce ownership/access rules, delegate DB work
- *   to `bookings.service`, and trigger side-effects (calendar, email) when a
- *   booking is confirmed or rejected.
- *
- *   Admin handlers live separately in `admin/bookings.controller.ts`.
+ *   `updateBookingStatusHandler` is the single place where a specialist
+ *   changes a booking's status. Every specialist route that updates a
+ *   booking uses it, so the calendar event and confirmation email always
+ *   happen the same way.
  */
 
 import type { Request, Response } from "express";
-import { getAuth }           from "@clerk/express";
-import { z }                 from "zod";
-import { pool }              from "../db/supabase";
+import { getAuth } from "@clerk/express";
+import { z } from "zod";
+import { pool } from "../db/supabase";
+import { withTransaction } from "../db/transaction";
+import { BOOKING_MAX_MINUTES, BOOKING_MAX_PENDING_PER_USER } from "../config/app";
 import { createCalendarEvent, deleteCalendarEvent } from "../libs/googleCalendar";
-import { sendBookingConfirmation }                  from "../libs/mailer";
+import { sendBookingConfirmation } from "../libs/mailer";
 import {
   getAppUserByClerkId,
   getBookingById,
@@ -23,197 +24,161 @@ import {
   getBookingsByUserId,
   getBookingsBySpecialistId,
   getSpecialistDayAvailability,
+  lockAvailableSpecialist,
+  hasConflict,
+  countFuturePending,
+  canUserCancel,
   createBooking,
-  cancelBooking,
-  confirmBookingWithCalendar,
-  rejectBookingClearCalendar,
+  setBookingCalendar,
   setBookingStatus,
-  canCancel,
+  FINAL_STATUSES,
 } from "../services/booking.service";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Schemas
 // ─────────────────────────────────────────────────────────────────────────────
 
-const ISODate = z.string().datetime();
-
-const BookingStatus = z.enum([
-  "pending",
-  "approved",
-  "rejected",
-  "cancelled",
-  "completed",
-  "confirmed",
-]);
-
 export const CreateBookingSchema = z.object({
   specialist_id: z.string().uuid(),
-  starts_at:     ISODate,
-  ends_at:       ISODate,
-  payment_id:    z.string().uuid().optional().nullable(),
+  starts_at: z.string().datetime(),
+  ends_at: z.string().datetime(),
 });
 
+/** Statuses a specialist (or admin) may set. */
 export const SetStatusSchema = z.object({
-  status: BookingStatus,
+  status: z.enum(["pending", "confirmed", "rejected", "cancelled", "completed"]),
 });
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Auth helper
-// ─────────────────────────────────────────────────────────────────────────────
+/** Thrown inside a transaction to abort it with an HTTP response. */
+class HttpError extends Error {
+  constructor(public status: number, message: string) {
+    super(message);
+  }
+}
 
-/** Extracts the Clerk user ID from the request. Throws `"Unauthorized"` if absent. */
-function getClerkUserId(req: Request): string {
+function clerkIdOrThrow(req: Request): string {
   const { userId } = getAuth(req);
-  if (!userId) throw new Error("Unauthorized");
+  if (!userId) throw new HttpError(401, "Unauthorized");
   return userId;
+}
+
+function sendHttpError(res: Response, e: unknown) {
+  if (e instanceof HttpError) return res.status(e.status).json({ error: e.message });
+  throw e; // let the global error handler deal with it
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
 // User handlers
 // ─────────────────────────────────────────────────────────────────────────────
 
-/**
- * POST /bookings
- * Creates a booking with status `pending`.
- */
+/** POST /bookings: create a pending booking after checking all booking rules. */
 export async function createBookingHandler(req: Request, res: Response) {
-  const client = await pool.connect();
   try {
-    const clerkId = getClerkUserId(req);
-    const body    = CreateBookingSchema.parse(req.body);
+    const clerkId = clerkIdOrThrow(req);
+    const body = CreateBookingSchema.parse(req.body);
 
-    await client.query("begin");
-
-    const appUser = await getAppUserByClerkId(client, clerkId);
-    if (!appUser) return res.status(404).json({ error: "User not found in DB" });
-
-    // Validate time window
     const starts = new Date(body.starts_at);
-    const ends   = new Date(body.ends_at);
-    if (isNaN(starts.getTime())) return res.status(400).json({ error: "Invalid starts_at" });
-    if (isNaN(ends.getTime()))   return res.status(400).json({ error: "Invalid ends_at" });
-    if (ends <= starts)          return res.status(400).json({ error: "ends_at must be after starts_at" });
+    const ends = new Date(body.ends_at);
+    const minutes = (ends.getTime() - starts.getTime()) / 60000;
 
-    const booking = await createBooking(client, {
-      userId:       appUser.id,
-      specialistId: body.specialist_id,
-      startsAt:     body.starts_at,
-      endsAt:       body.ends_at,
-      paymentId:    body.payment_id,
+    if (minutes <= 0) throw new HttpError(400, "ends_at must be after starts_at");
+    if (minutes > BOOKING_MAX_MINUTES) throw new HttpError(400, "Booking is too long");
+    if (starts.getTime() <= Date.now()) throw new HttpError(400, "Cannot book a time in the past");
+
+    const booking = await withTransaction(async (client) => {
+      const appUser = await getAppUserByClerkId(client, clerkId);
+      if (!appUser) throw new HttpError(404, "User not found");
+      if (appUser.id === body.specialist_id) throw new HttpError(400, "Cannot book yourself");
+
+      if (!(await lockAvailableSpecialist(client, body.specialist_id))) {
+        throw new HttpError(400, "Specialist is not available");
+      }
+      if ((await countFuturePending(client, appUser.id)) >= BOOKING_MAX_PENDING_PER_USER) {
+        throw new HttpError(429, "Too many pending bookings");
+      }
+      if (await hasConflict(client, body.specialist_id, body.starts_at, body.ends_at)) {
+        throw new HttpError(409, "This time slot is no longer available");
+      }
+
+      return createBooking(client, {
+        userId: appUser.id,
+        specialistId: body.specialist_id,
+        startsAt: body.starts_at,
+        endsAt: body.ends_at,
+      });
     });
 
-    await client.query("commit");
     return res.status(201).json({ ok: true, booking });
-  } catch (e: any) {
-    await client.query("rollback").catch(() => {});
-    if (e?.name === "ZodError")
-      return res.status(400).json({ error: "Validation error", issues: e.issues });
-    if (e?.code)
-      return res.status(400).json({ error: "DB error", code: e.code, detail: e.detail });
-    const msg    = e?.message ?? "Bad request";
-    const status = msg === "Unauthorized" ? 401 : 400;
-    return res.status(status).json({ error: msg });
-  } finally {
-    client.release();
+  } catch (e) {
+    return sendHttpError(res, e);
   }
 }
 
-/**
- * GET /bookings/my
- * Returns all bookings for the authenticated user.
- */
+/** GET /bookings/my */
 export async function getMyBookingsHandler(req: Request, res: Response) {
-  const client = await pool.connect();
   try {
-    const clerkId = getClerkUserId(req);
-
-    const appUser = await getAppUserByClerkId(client, clerkId);
-    if (!appUser) return res.status(404).json({ error: "User not found in DB" });
-
-    const items = await getBookingsByUserId(client, appUser.id);
+    const appUser = await getAppUserByClerkId(pool, clerkIdOrThrow(req));
+    if (!appUser) throw new HttpError(404, "User not found");
+    const items = await getBookingsByUserId(appUser.id);
     return res.json({ ok: true, items });
-  } catch (e: any) {
-    if (e?.name === "ZodError")
-      return res.status(400).json({ error: "Validation error", issues: e.issues });
-    const msg    = e?.message ?? "Bad request";
-    const status = msg === "Unauthorized" ? 401 : 400;
-    return res.status(status).json({ error: msg });
-  } finally {
-    client.release();
+  } catch (e) {
+    return sendHttpError(res, e);
   }
 }
 
-/**
- * GET /bookings/:id
- * Returns a single booking. Accessible by the booking owner, the specialist,
- * or an admin.
- */
+/** GET /bookings/:id: owner, specialist or admin only. */
 export async function getBookingHandler(req: Request, res: Response) {
-  const client = await pool.connect();
   try {
-    const clerkId   = getClerkUserId(req);
     const bookingId = z.string().uuid().parse(req.params.id);
+    const appUser = await getAppUserByClerkId(pool, clerkIdOrThrow(req));
+    if (!appUser) throw new HttpError(404, "User not found");
 
-    const appUser = await getAppUserByClerkId(client, clerkId);
-    if (!appUser) return res.status(404).json({ error: "User not found in DB" });
+    const booking = await getBookingById(pool, bookingId);
+    if (!booking) throw new HttpError(404, "Not found");
 
-    const booking = await getBookingById(client, bookingId);
-    if (!booking) return res.status(404).json({ error: "Not found" });
-
-    const isOwner      = booking.user_id      === appUser.id;
-    const isSpecialist = booking.specialist_id === appUser.id;
-    if (!isOwner && !isSpecialist && appUser.role !== "admin") {
-      return res.status(403).json({ error: "Forbidden" });
-    }
+    const allowed =
+      booking.user_id === appUser.id ||
+      booking.specialist_id === appUser.id ||
+      appUser.role === "admin";
+    if (!allowed) throw new HttpError(403, "Forbidden");
 
     return res.json({ ok: true, booking });
-  } catch (e: any) {
-    if (e?.name === "ZodError")
-      return res.status(400).json({ error: "Validation error", issues: e.issues });
-    const msg    = e?.message ?? "Bad request";
-    const status = msg === "Forbidden" ? 403 : msg === "Unauthorized" ? 401 : 400;
-    return res.status(status).json({ error: msg });
-  } finally {
-    client.release();
+  } catch (e) {
+    return sendHttpError(res, e);
   }
 }
 
-/**
- * PATCH /bookings/:id/cancel
- * Allows a user to cancel their own booking when it is `pending` or `approved`.
- */
+/** PATCH /bookings/:id/cancel: the patient cancels a future pending/confirmed booking. */
 export async function cancelBookingHandler(req: Request, res: Response) {
-  const client = await pool.connect();
   try {
-    const clerkId   = getClerkUserId(req);
+    const clerkId = clerkIdOrThrow(req);
     const bookingId = z.string().uuid().parse(req.params.id);
 
-    await client.query("begin");
+    const { updated, eventId } = await withTransaction(async (client) => {
+      const appUser = await getAppUserByClerkId(client, clerkId);
+      if (!appUser) throw new HttpError(404, "User not found");
 
-    const appUser = await getAppUserByClerkId(client, clerkId);
-    if (!appUser) return res.status(404).json({ error: "User not found in DB" });
+      const booking = await getBookingById(client, bookingId, true);
+      if (!booking) throw new HttpError(404, "Not found");
+      if (booking.user_id !== appUser.id) throw new HttpError(403, "Forbidden");
+      if (!canUserCancel(booking)) {
+        throw new HttpError(400, `Cannot cancel when status=${booking.status}`);
+      }
 
-    const booking = await getBookingById(client, bookingId);
-    if (!booking) return res.status(404).json({ error: "Not found" });
+      await setBookingCalendar(client, bookingId, "cancelled", {
+        googleEventId: null,
+        googleMeetUrl: null,
+        calendarProvider: null,
+      });
+      return { updated: { ...booking, status: "cancelled" }, eventId: booking.google_event_id };
+    });
 
-    if (booking.user_id !== appUser.id)
-      return res.status(403).json({ error: "Forbidden" });
-    if (!canCancel(booking.status))
-      return res.status(400).json({ error: `Cannot cancel when status=${booking.status}` });
+    // Outside the transaction: a calendar failure must not undo the cancel
+    if (eventId) await deleteCalendarEvent(eventId);
 
-    const updated = await cancelBooking(client, bookingId);
-
-    await client.query("commit");
     return res.json({ ok: true, booking: updated });
-  } catch (e: any) {
-    await client.query("rollback").catch(() => {});
-    if (e?.name === "ZodError")
-      return res.status(400).json({ error: "Validation error", issues: e.issues });
-    const msg    = e?.message ?? "Bad request";
-    const status = msg === "Forbidden" ? 403 : msg === "Unauthorized" ? 401 : 400;
-    return res.status(status).json({ error: msg });
-  } finally {
-    client.release();
+  } catch (e) {
+    return sendHttpError(res, e);
   }
 }
 
@@ -221,143 +186,106 @@ export async function cancelBookingHandler(req: Request, res: Response) {
 // Specialist handlers
 // ─────────────────────────────────────────────────────────────────────────────
 
-/**
- * GET /bookings/specialist/list
- * Returns all bookings where the authenticated user is the specialist.
- */
+/** GET /bookings/specialist/list */
 export async function getSpecialistBookingsHandler(req: Request, res: Response) {
-  const client = await pool.connect();
   try {
-    const clerkId = getClerkUserId(req);
-
-    const appUser = await getAppUserByClerkId(client, clerkId);
-    if (!appUser) return res.status(404).json({ error: "User not found in DB" });
-
-    const items = await getBookingsBySpecialistId(client, appUser.id);
+    const appUser = await getAppUserByClerkId(pool, clerkIdOrThrow(req));
+    if (!appUser) throw new HttpError(404, "User not found");
+    const items = await getBookingsBySpecialistId(appUser.id);
     return res.json({ ok: true, items });
-  } catch (e: any) {
-    const msg    = e?.message ?? "Bad request";
-    const status = msg === "Unauthorized" ? 401 : 400;
-    return res.status(status).json({ error: msg });
-  } finally {
-    client.release();
+  } catch (e) {
+    return sendHttpError(res, e);
   }
 }
 
-/**
- * GET /bookings/specialist/:id/day?date=YYYY-MM-DD
- * Returns unavailable time ranges (bookings + schedule blocks) for one
- * specialist on the given calendar day.
- */
+/** GET /bookings/specialist/:id/day?date=YYYY-MM-DD (public: times only) */
 export async function getSpecialistDayHandler(req: Request, res: Response) {
-  try {
-    const specialistId = z.string().uuid().parse(req.params.id);
-    const date         = z
-      .string()
-      .regex(/^\d{4}-\d{2}-\d{2}$/)
-      .parse(String(req.query.date ?? ""));
+  const specialistId = z.string().uuid().parse(req.params.id);
+  const date = z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .parse(String(req.query.date ?? ""));
 
-    const items = await getSpecialistDayAvailability(specialistId, date);
-    return res.json({ ok: true, items });
-  } catch (e: any) {
-    if (e?.name === "ZodError")
-      return res.status(400).json({ error: "Validation error", issues: e.issues });
-    return res.status(400).json({ error: e?.message ?? "Bad request" });
-  }
+  const items = await getSpecialistDayAvailability(specialistId, date);
+  return res.json({ ok: true, items });
 }
 
 /**
- * PATCH /bookings/:id/status
- * Allows a specialist to update the status of their own bookings.
+ * PATCH /bookings/:id/status (also mounted at /sessions/bookings/:id and
+ * /specialist/bookings/:id). Only the booking's specialist may call it.
  *
- * Side-effects:
- *   - `confirmed` → creates a Google Calendar event + sends confirmation email
- *   - `rejected`  → deletes the associated Google Calendar event (if any)
+ *   confirmed            → creates the calendar event + emails both sides
+ *   rejected / cancelled → deletes the calendar event if there is one
+ *   cancelled/completed/rejected bookings are final and can't change.
  */
 export async function updateBookingStatusHandler(req: Request, res: Response) {
-  const client = await pool.connect();
   try {
-    const clerkId   = getClerkUserId(req);
+    const clerkId = clerkIdOrThrow(req);
     const bookingId = z.string().uuid().parse(req.params.id);
-    const body      = SetStatusSchema.parse(req.body);
+    const { status } = SetStatusSchema.parse(req.body);
 
-    await client.query("begin");
+    const outcome = await withTransaction(async (client) => {
+      const appUser = await getAppUserByClerkId(client, clerkId);
+      if (!appUser) throw new HttpError(404, "User not found");
 
-    const appUser = await getAppUserByClerkId(client, clerkId);
-    if (!appUser) return res.status(404).json({ error: "User not found in DB" });
+      const row = await getBookingWithParties(client, bookingId);
+      if (!row) throw new HttpError(404, "Booking not found");
+      if (row.specialist_id !== appUser.id) throw new HttpError(403, "Forbidden");
+      if (FINAL_STATUSES.has(row.status)) {
+        throw new HttpError(400, "Cannot update a finalized booking");
+      }
+      if (row.status === status) return { row, email: false };
 
-    const row = await getBookingWithParties(client, bookingId);
-    if (!row) return res.status(404).json({ ok: false, error: "Booking not found" });
+      if (status === "confirmed" && !row.google_event_id) {
+        const cal = await createCalendarEvent({
+          patientName: row.patient_name,
+          specialistName: row.specialist_name,
+          startsAt: row.starts_at,
+          endsAt: row.ends_at,
+          bookingId,
+        });
+        await setBookingCalendar(client, bookingId, status, cal);
+        return {
+          row: { ...row, status, google_event_id: cal.googleEventId, google_meet_url: cal.googleMeetUrl },
+          email: true,
+        };
+      }
 
-    // Only the assigned specialist may change the status.
-    if (row.specialist_id !== appUser.id)
-      return res.status(403).json({ error: "Forbidden" });
+      if ((status === "rejected" || status === "cancelled") && row.google_event_id) {
+        await deleteCalendarEvent(row.google_event_id);
+        await setBookingCalendar(client, bookingId, status, {
+          googleEventId: null,
+          googleMeetUrl: null,
+          calendarProvider: null,
+        });
+        return { row: { ...row, status, google_event_id: null, google_meet_url: null }, email: false };
+      }
 
-    // ── Confirmed: create calendar event + notify patient ─────────────────────
-    if (body.status === "confirmed" && !row.google_event_id) {
-      const { googleEventId, googleMeetUrl, calendarProvider } = await createCalendarEvent({
-        patientEmail: row.patient_email,
-        patientName:  row.patient_name,
-        startsAt:     row.starts_at,
-        endsAt:       row.ends_at,
-        bookingId,
-      });
+      await setBookingStatus(client, bookingId, status);
+      return { row: { ...row, status }, email: false };
+    });
 
-      await confirmBookingWithCalendar(client, bookingId, body.status, {
-        googleEventId,
-        googleMeetUrl,
-        calendarProvider,
-      });
-
-      // Fire-and-forget — a failed email must not roll back the booking.
+    if (outcome.email) {
+      const r = outcome.row;
+      // Fire-and-forget: a failed email must not fail the request
       sendBookingConfirmation({
-        eventId:       googleEventId,
-        patientEmail:  row.patient_email ?? null,
-        patientName:   row.patient_name,
-        startsAt:      row.starts_at,
-        endsAt:        row.ends_at,
-        meetUrl:       googleMeetUrl,
-        specialistName: row.specialist_name,
+        eventId: r.google_event_id ?? bookingId,
+        patientEmail: r.patient_email,
+        patientName: r.patient_name,
+        specialistEmail: r.specialist_email,
+        specialistName: r.specialist_name,
+        startsAt: r.starts_at,
+        endsAt: r.ends_at,
+        meetUrl: r.google_meet_url,
       }).catch((err) => console.error("Email send failed:", err));
-
-
-      await client.query("commit");
-      return res.json({
-        ok: true,
-        booking: {
-          ...row,
-          status:          body.status,
-          google_event_id: googleEventId,
-          google_meet_url: googleMeetUrl,
-          payment_status:  "paid",
-        },
-      });
     }
 
-    // ── Rejected: delete calendar event if one exists ─────────────────────────
-    if (body.status === "rejected" && row.google_event_id) {
-      await deleteCalendarEvent(row.google_event_id);
-      await rejectBookingClearCalendar(client, bookingId, body.status);
-      await client.query("commit");
-      return res.json({ ok: true, booking: { ...row, status: body.status } });
-    }
-
-    // ── All other status transitions ──────────────────────────────────────────
-    await setBookingStatus(client, bookingId, body.status);
-    await client.query("commit");
-    return res.json({ ok: true, booking: { ...row, status: body.status } });
-  } catch (e: any) {
-    await client.query("rollback").catch(() => {});
-    console.error("Booking status error:", e);
-    if (e?.name === "ZodError")
-      return res.status(400).json({ error: "Validation error", issues: e.issues });
-    const msg    = e?.message ?? "Bad request";
-    const status =
-      msg === "Forbidden"     ? 403 :
-      msg === "Unauthorized"  ? 401 :
-      msg === "Not Found"     ? 404 : 400;
-    return res.status(status).json({ error: msg });
-  } finally {
-    client.release();
+    // Don't send email addresses back in the response
+    const booking: Partial<typeof outcome.row> = { ...outcome.row };
+    delete booking.patient_email;
+    delete booking.specialist_email;
+    return res.json({ ok: true, booking });
+  } catch (e) {
+    return sendHttpError(res, e);
   }
 }

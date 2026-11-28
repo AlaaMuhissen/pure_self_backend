@@ -13,7 +13,7 @@
  */
 
 import { Router }      from "express";
-import { requireAuth } from "@clerk/express";
+import { requireSignedIn } from "../../middleware/auth.middleware";
 import {
   adminListBookingsHandler,
   adminSetBookingStatusHandler,
@@ -23,6 +23,6 @@ import {
 export const adminBookingsRouter = Router();
 
 // ── Admin routes ──────────────────────────────────────────────────────────────
-adminBookingsRouter.get   ("/",           requireAuth(), adminListBookingsHandler);
-adminBookingsRouter.patch ("/:id/status", requireAuth(), adminSetBookingStatusHandler);
-adminBookingsRouter.delete("/:id",        requireAuth(), adminDeleteBookingHandler);
+adminBookingsRouter.get   ("/",           requireSignedIn, adminListBookingsHandler);
+adminBookingsRouter.patch ("/:id/status", requireSignedIn, adminSetBookingStatusHandler);
+adminBookingsRouter.delete("/:id",        requireSignedIn, adminDeleteBookingHandler);

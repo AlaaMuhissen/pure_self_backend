@@ -1,100 +1,41 @@
 /**
  * @file admin/bookings.controller.ts
- * @description
- *   Request handlers for the admin bookings API.
- *   All handlers assert admin privileges before touching any data.
+ * @description Admin booking management. Every handler asserts the admin role.
  */
 
-import type{ Request, Response } from "express";
-import { getAuth }           from "@clerk/express";
-import { z }                 from "zod";
-import { pool }              from "../../db/supabase";
-import { assertAdmin }       from "../../libs/user";
-import {
-  getAllBookings,
-  setBookingStatus,
-  deleteBooking,
-} from "../../services/booking.service";
-import { SetStatusSchema }   from "../booking.controller";
+import type { Request, Response } from "express";
+import { z } from "zod";
+import { getClerkUserId, assertAdmin } from "../../libs/user";
+import { withTransaction } from "../../db/transaction";
+import { getAllBookings, setBookingStatus, deleteBooking } from "../../services/booking.service";
+import { SetStatusSchema } from "../booking.controller";
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Auth helper
-// ─────────────────────────────────────────────────────────────────────────────
-
-async function ensureAdmin(req: Request): Promise<string> {
-  const { userId } = getAuth(req);
-  if (!userId) throw new Error("Unauthorized");
-  await assertAdmin(userId);
-  return userId;
+async function ensureAdmin(req: Request) {
+  await assertAdmin(getClerkUserId(req));
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Handlers
-// ─────────────────────────────────────────────────────────────────────────────
-
-/**
- * GET /admin/bookings
- * Returns all bookings across the platform, newest first.
- */
+/** GET /admin/bookings */
 export async function adminListBookingsHandler(req: Request, res: Response) {
-  try {
-    await ensureAdmin(req);
-
-    const items = await getAllBookings();
-    return res.json({ ok: true, items });
-  } catch (e: any) {
-    const msg    = e?.message ?? "Bad request";
-    const status = msg === "Forbidden" ? 403 : msg === "Unauthorized" ? 401 : 400;
-    return res.status(status).json({ error: msg });
-  }
+  await ensureAdmin(req);
+  return res.json({ ok: true, items: await getAllBookings() });
 }
 
-/**
- * PATCH /admin/bookings/:id/status
- * Overrides the status of any booking regardless of ownership.
- */
+/** PATCH /admin/bookings/:id/status (override, no calendar/email side effects) */
 export async function adminSetBookingStatusHandler(req: Request, res: Response) {
-  const client = await pool.connect();
-  try {
-    await ensureAdmin(req);
+  await ensureAdmin(req);
+  const bookingId = z.string().uuid().parse(req.params.id);
+  const { status } = SetStatusSchema.parse(req.body);
 
-    const bookingId = z.string().uuid().parse(req.params.id);
-    const body      = SetStatusSchema.parse(req.body);
-
-    const booking = await setBookingStatus(client, bookingId, body.status);
-    if (!booking) return res.status(404).json({ error: "Not found" });
-
-    return res.json({ ok: true, booking });
-  } catch (e: any) {
-    if (e?.name === "ZodError")
-      return res.status(400).json({ error: "Validation error", issues: e.issues });
-    const msg    = e?.message ?? "Bad request";
-    const status = msg === "Forbidden" ? 403 : msg === "Unauthorized" ? 401 : 400;
-    return res.status(status).json({ error: msg });
-  } finally {
-    client.release();
-  }
+  const booking = await withTransaction((c) => setBookingStatus(c, bookingId, status));
+  if (!booking) return res.status(404).json({ error: "Not found" });
+  return res.json({ ok: true, booking });
 }
 
-/**
- * DELETE /admin/bookings/:id
- * Permanently removes a booking. Returns 404 when no row was deleted.
- */
+/** DELETE /admin/bookings/:id */
 export async function adminDeleteBookingHandler(req: Request, res: Response) {
-  const client = await pool.connect();
-  try {
-    await ensureAdmin(req);
-
-    const bookingId = z.string().uuid().parse(req.params.id);
-    const deleted   = await deleteBooking(client, bookingId);
-
-    if (!deleted) return res.status(404).json({ error: "Not found" });
-    return res.json({ ok: true });
-  } catch (e: any) {
-    const msg    = e?.message ?? "Bad request";
-    const status = msg === "Forbidden" ? 403 : msg === "Unauthorized" ? 401 : 400;
-    return res.status(status).json({ error: msg });
-  } finally {
-    client.release();
-  }
+  await ensureAdmin(req);
+  const bookingId = z.string().uuid().parse(req.params.id);
+  const deleted = await withTransaction((c) => deleteBooking(c, bookingId));
+  if (!deleted) return res.status(404).json({ error: "Not found" });
+  return res.json({ ok: true });
 }

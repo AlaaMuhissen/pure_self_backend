@@ -2,13 +2,27 @@ import type { Request, Response, NextFunction } from "express";
 import { ZodError } from "zod";
 import type { ApiResponse } from "../types";
 
+/** Maps the error messages thrown by helpers/services to HTTP status codes. */
+export function statusForError(msg: string): number {
+  if (msg === "Unauthorized") return 401;
+  if (msg === "Forbidden" || msg.startsWith("Forbidden")) return 403;
+  if (msg === "UserNotFound" || msg.startsWith("User not found") || msg === "Not found") return 404;
+  return 400;
+}
+
+/**
+ * Global error handler. Thanks to `express-async-errors` (imported in app.ts),
+ * errors thrown inside async route handlers also end up here instead of
+ * becoming unhandled promise rejections that crash the process.
+ */
 export function errorHandler(
   err: unknown,
   _req: Request,
   res: Response,
   _next: NextFunction,
 ): void {
-  // Zod validation errors → 400
+  if (res.headersSent) return;
+
   if (err instanceof ZodError) {
     const body: ApiResponse = {
       success: false,
@@ -19,24 +33,30 @@ export function errorHandler(
     return;
   }
 
-  // Known operational errors → 400
-  if (err instanceof Error && err.message.startsWith("Forbidden")) {
-    res.status(403).json({ success: false, error: err.message } satisfies ApiResponse);
+  // Postgres: invalid input syntax (e.g. a malformed UUID in a URL param)
+  const pgCode = (err as { code?: string } | null)?.code;
+  if (pgCode === "23503") {
+    res.status(400).json({ success: false, error: "Referenced item does not exist" } satisfies ApiResponse);
+    return;
+  }
+  if (pgCode === "22P02") {
+    res.status(400).json({ success: false, error: "Invalid id" } satisfies ApiResponse);
     return;
   }
 
-  if (err instanceof Error && err.message.startsWith("User not found")) {
-    res.status(404).json({ success: false, error: err.message } satisfies ApiResponse);
-    return;
+  if (err instanceof Error) {
+    const status = statusForError(err.message);
+    if (status !== 400 || err.message === "Unauthorized") {
+      res.status(status).json({ success: false, error: err.message } satisfies ApiResponse);
+      return;
+    }
   }
 
-  // Unexpected errors → 500
   const message = err instanceof Error ? err.message : "Unknown error";
   console.error("[ErrorHandler]", err);
 
-  const body: ApiResponse = {
+  res.status(500).json({
     success: false,
     error: process.env.NODE_ENV === "production" ? "Internal server error" : message,
-  };
-  res.status(500).json(body);
+  } satisfies ApiResponse);
 }

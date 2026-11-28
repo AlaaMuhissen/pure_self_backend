@@ -18,6 +18,7 @@ import { pool, supabase } from "../db/supabase";
 
 export interface AppUser {
   id: string;
+  name?: string | null;
   role?: string;
   subscription_active?: boolean;
 }
@@ -31,21 +32,12 @@ export async function getAppUserByClerkId(
   clerkUserId: string,
   includeAccessFields = false,
 ): Promise<AppUser | null> {
-  const columns = includeAccessFields ? "id, role, subscription_active" : "id";
+  const columns = includeAccessFields ? "id, name, role, subscription_active" : "id, name";
   const { rows } = await pool.query<AppUser>(
     `SELECT ${columns} FROM public.users WHERE clerk_user_id = $1 LIMIT 1`,
     [clerkUserId],
   );
   return rows[0] ?? null;
-}
-
-/** Returns `true` if the given Clerk user is an admin. */
-export async function isAdminUser(clerkUserId: string): Promise<boolean> {
-  const { rows } = await pool.query<{ role: string }>(
-    `SELECT role FROM public.users WHERE clerk_user_id = $1 LIMIT 1`,
-    [clerkUserId],
-  );
-  return rows[0]?.role === "admin";
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -83,10 +75,10 @@ export async function hasUserPurchasedContent(userId: string, contentId: string)
  */
 export async function canReviewContent(appUser: AppUser, content: ContentAccessInfo): Promise<boolean> {
   const isFree   = content.is_free || Number(content.price ?? 1) === 0;
-  const isAdmin  = appUser.role === "admin";
+  const isStaff  = appUser.role === "admin" || appUser.role === "specialist";
   const isSubbed = Boolean(appUser.subscription_active);
 
-  if (isFree || isAdmin || isSubbed) return true;
+  if (isFree || isStaff || isSubbed) return true;
 
   return hasUserPurchasedContent(appUser.id, content.id);
 }
@@ -129,8 +121,8 @@ export interface CreateReviewInput {
   clerk_user_id:    string;
   internal_user_id: string;
   rating:           number;
-  comment?:         string;
-  display_name?:    string;
+  comment:          string | null;
+  display_name:     string | null;
 }
 
 /**
@@ -157,15 +149,15 @@ export async function createReview(input: CreateReviewInput) {
 export async function updateOwnReview(
   contentId: string,
   internalUserId: string,
-  changes: { rating?: number; comment?: string },
+  changes: { rating?: number; comment?: string | null; display_name?: string | null },
 ) {
   return supabase
     .from("content_reviews")
-    .update(changes)
+    .update({ ...changes, updated_at: new Date().toISOString() })
     .eq("content_id", contentId)
     .eq("internal_user_id", internalUserId)
     .select()
-    .single();
+    .maybeSingle();
 }
 
 /** Deletes the caller's own review for a content item. */

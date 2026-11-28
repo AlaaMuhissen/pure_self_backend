@@ -8,13 +8,10 @@
  *     app.use("/why-choose-us", whyChooseUsRouter);
  *
  *   Resulting endpoints:
- *     GET    /why-choose-us       — public
- *     POST   /why-choose-us       — specialist only
- *     PATCH  /why-choose-us/:id   — specialist only
- *     DELETE /why-choose-us/:id   — specialist only
- *
- *   See `whyChooseUs.controller.ts` for a note on the permissions mismatch
- *   between the original comments and the actual role checks.
+ *     GET    /why-choose-us       (public)
+ *     POST   /why-choose-us       (specialist or admin)
+ *     PATCH  /why-choose-us/:id   (specialist or admin)
+ *     DELETE /why-choose-us/:id   (specialist or admin)
  */
 
 import { Router }   from "express";

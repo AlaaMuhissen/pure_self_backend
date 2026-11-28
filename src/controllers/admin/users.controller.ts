@@ -1,16 +1,13 @@
 /**
- * @file users.controller.ts
- * @description
- *   Request handlers for the admin users API.
- *
- *   Handlers validate input, delegate to the service layer for DB work,
- *   and shape the HTTP response. No SQL lives here.
+ * @file admin/users.controller.ts
+ * @description Admin user management: search, subscription, per-content access.
+ *   Errors (including "Forbidden" from assertAdmin) go to the global handler.
  */
 
-import type { Response }               from "express";
-import { z }                      from "zod";
-import type { AuthedRequest }     from "../../middleware/clerkAuth.middleware";
-import { assertAdmin }            from "../../libs/user";
+import type { Response } from "express";
+import { z } from "zod";
+import type { AuthedRequest } from "../../middleware/clerkAuth.middleware";
+import { assertAdmin } from "../../libs/user";
 import {
   searchUsers,
   updateUserSubscription,
@@ -19,12 +16,10 @@ import {
   revokeContentAccess,
 } from "../../services/admin/users.service";
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Schemas
-// ─────────────────────────────────────────────────────────────────────────────
+const Uuid = z.string().uuid();
 
 const PatchContentAccessSchema = z.object({
-  content_id: z.string().uuid(),
+  content_id: Uuid,
   has_access: z.boolean(),
 });
 
@@ -32,153 +27,59 @@ const UpdateSubscriptionSchema = z.object({
   subscription_active: z.boolean(),
 });
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Auth helper
-// ─────────────────────────────────────────────────────────────────────────────
-
-/** Asserts the request belongs to an admin. Throws on failure. */
 async function ensureAdmin(req: AuthedRequest) {
   const clerkId = req.auth?.clerkUserId;
   if (!clerkId) throw new Error("Unauthorized");
   await assertAdmin(clerkId);
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Handlers
-// ─────────────────────────────────────────────────────────────────────────────
-
-/**
- * GET /admin/users/search?q=…
- * Searches users by name, username, or email.
- */
+/** GET /admin/users/search?q=… */
 export async function searchUsersHandler(req: AuthedRequest, res: Response) {
-  try {
-    await ensureAdmin(req);
-
-    const q = String(req.query.q ?? "").trim();
-    const data = await searchUsers(q);
-
-    return res.json({ success: true, data });
-  } catch (error) {
-    console.error("ADMIN SEARCH USERS ERROR:", error);
-    return res.status(500).json({
-      success: false,
-      error: error instanceof Error ? error.message : "Failed to search users",
-    });
-  }
+  await ensureAdmin(req);
+  const q = String(req.query.q ?? "").trim().slice(0, 100);
+  return res.json({ success: true, data: await searchUsers(q) });
 }
 
-/**
- * PATCH /admin/users/:id/subscription
- * Toggles a user's subscription status.
- */
+/** PATCH /admin/users/:id/subscription */
 export async function updateSubscriptionHandler(req: AuthedRequest, res: Response) {
-  try {
-    await ensureAdmin(req);
+  await ensureAdmin(req);
+  const userId = Uuid.parse(req.params.id);
+  const body = UpdateSubscriptionSchema.parse(req.body);
 
-    const userId = String(req.params.id);
-    const body   = UpdateSubscriptionSchema.parse(req.body);
-
-    const user = await updateUserSubscription(userId, body.subscription_active);
-    if (!user) {
-      return res.status(404).json({ success: false, error: "User not found" });
-    }
-
-    return res.json({ success: true, data: user });
-  } catch (error) {
-    console.error("UPDATE SUBSCRIPTION ERROR:", error);
-    return res.status(500).json({
-      success: false,
-      error: error instanceof Error ? error.message : "Failed to update subscription",
-    });
-  }
+  const user = await updateUserSubscription(userId, body.subscription_active);
+  if (!user) return res.status(404).json({ success: false, error: "User not found" });
+  return res.json({ success: true, data: user });
 }
 
-/**
- * POST /admin/users/:userId/content/:contentId/access
- * Grants a user access to a specific content item.
- */
+/** POST /admin/users/:userId/content/:contentId/access */
 export async function grantAccessHandler(req: AuthedRequest, res: Response) {
-  try {
-    await ensureAdmin(req);
-
-    const { userId, contentId } = req.params;
-    const data = await grantContentAccess(userId, contentId);
-
-    return res.json({ success: true, data });
-  } catch (error) {
-    return res.status(500).json({
-      success: false,
-      error: error instanceof Error ? error.message : "Failed to grant access",
-    });
-  }
+  await ensureAdmin(req);
+  const data = await grantContentAccess(Uuid.parse(req.params.userId), Uuid.parse(req.params.contentId));
+  return res.json({ success: true, data });
 }
 
-/**
- * DELETE /admin/users/:userId/content/:contentId/access
- * Revokes a user's access to a specific content item.
- */
+/** DELETE /admin/users/:userId/content/:contentId/access */
 export async function revokeAccessHandler(req: AuthedRequest, res: Response) {
-  try {
-    await ensureAdmin(req);
-
-    const { userId, contentId } = req.params;
-    await revokeContentAccess(userId, contentId);
-
-    return res.json({ success: true });
-  } catch (error) {
-    return res.status(500).json({
-      success: false,
-      error: error instanceof Error ? error.message : "Failed to remove access",
-    });
-  }
+  await ensureAdmin(req);
+  await revokeContentAccess(Uuid.parse(req.params.userId), Uuid.parse(req.params.contentId));
+  return res.json({ success: true });
 }
 
-/**
- * GET /admin/users/:userId/content-access
- * Returns all content items a user currently has access to.
- */
+/** GET /admin/users/:userId/content-access */
 export async function getContentAccessHandler(req: AuthedRequest, res: Response) {
-  try {
-    await ensureAdmin(req);
-
-    const { userId } = req.params;
-    const data = await getUserContentAccess(userId);
-
-    return res.json({ success: true, data });
-  } catch (error) {
-    console.error("GET USER CONTENT ACCESS ERROR:", error);
-    return res.status(500).json({
-      success: false,
-      error: error instanceof Error ? error.message : "Failed to get user content access",
-    });
-  }
+  await ensureAdmin(req);
+  return res.json({ success: true, data: await getUserContentAccess(Uuid.parse(req.params.userId)) });
 }
 
-/**
- * PATCH /admin/users/:userId/content-access
- * Grants or revokes access based on the `has_access` flag in the body.
- * Acts as a single toggle endpoint instead of separate POST/DELETE calls.
- */
+/** PATCH /admin/users/:userId/content-access  { content_id, has_access } */
 export async function patchContentAccessHandler(req: AuthedRequest, res: Response) {
-  try {
-    await ensureAdmin(req);
+  await ensureAdmin(req);
+  const userId = Uuid.parse(req.params.userId);
+  const body = PatchContentAccessSchema.parse(req.body);
 
-    const { userId } = req.params;
-    const body = PatchContentAccessSchema.parse(req.body);
-
-    if (body.has_access) {
-      const data = await grantContentAccess(userId, body.content_id);
-      return res.json({ success: true, data });
-    }
-
-    await revokeContentAccess(userId, body.content_id);
-    return res.json({ success: true, data: null });
-  } catch (error) {
-    console.error("PATCH USER CONTENT ACCESS ERROR:", error);
-    return res.status(500).json({
-      success: false,
-      error: error instanceof Error ? error.message : "Failed to update content access",
-    });
+  if (body.has_access) {
+    return res.json({ success: true, data: await grantContentAccess(userId, body.content_id) });
   }
+  await revokeContentAccess(userId, body.content_id);
+  return res.json({ success: true, data: null });
 }
