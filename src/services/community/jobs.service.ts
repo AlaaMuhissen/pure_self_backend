@@ -9,7 +9,8 @@
  *   retries to this same run.
  */
 import { withTransaction } from "../../db/transaction";
-import { PLAYBACK_SESSION_TIMEOUT_SECONDS } from "../../config/community";
+import { PLAYBACK_SESSION_TIMEOUT_SECONDS, videoConfigured } from "../../config/community";
+import { syncPendingVideos } from "./videos.service";
 
 const JOB_LOCK_KEY = 834_221_908;
 
@@ -19,9 +20,19 @@ export type CommunityJobResult = {
   activatedMemberIds: string[];
   expiredMemberIds: string[];
   closedSessions: number;
+  syncedVideos?: number;
 };
 
 export async function runCommunityJobs(): Promise<CommunityJobResult> {
+  const result = await runDatabaseJobs();
+  // Outside the transaction: network calls to the video service
+  if (!result.skipped && videoConfigured()) {
+    result.syncedVideos = await syncPendingVideos().catch(() => 0);
+  }
+  return result;
+}
+
+async function runDatabaseJobs(): Promise<CommunityJobResult> {
   return withTransaction(async (client) => {
     const { rows: lock } = await client.query<{ ok: boolean }>(
       "SELECT pg_try_advisory_xact_lock($1) AS ok",

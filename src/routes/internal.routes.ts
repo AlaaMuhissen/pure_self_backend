@@ -7,12 +7,17 @@
  *     Runs the community scheduler (scheduled posts, membership expiry,
  *     stale playback sessions). Call it every 5 minutes from an external cron
  *     such as cron-job.org or a GitHub Actions schedule.
+ *
+ *   POST /internal/webhooks/video
+ *     Bunny Stream webhook (set it in the video library settings). Signed
+ *     with X-BunnyStream-Signature when BUNNY_STREAM_WEBHOOK_SECRET is set.
  */
 import { timingSafeEqual } from "crypto";
 import { Router } from "express";
 import type { Request, Response } from "express";
 import { CRON_SECRET } from "../config/community";
 import { runCommunityJobs } from "../services/community/jobs.service";
+import { bunnyWebhookHandler } from "../controllers/admin/communityVideo.controller";
 
 export const internalRouter = Router();
 
@@ -36,3 +41,5 @@ internalRouter.post("/cron/community", async (req: Request, res: Response) => {
   const result = await runCommunityJobs();
   res.json({ success: true, data: result });
 });
+
+internalRouter.post("/webhooks/video", bunnyWebhookHandler);
