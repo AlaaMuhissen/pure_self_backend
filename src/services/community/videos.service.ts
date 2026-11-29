@@ -304,7 +304,7 @@ export async function syncPendingVideos(limit = 10) {
 }
 
 const ADMIN_VIDEO_SELECT = `
-  SELECT v.id, v.post_id, v.status AS video_status, v.duration_seconds, v.encode_progress, v.category_id,
+  SELECT v.id, v.post_id, p.author_id, u.name AS author_name, v.status AS video_status, v.duration_seconds, v.encode_progress, v.category_id,
          v.cover_path, v.created_at, c.name AS category_name,
          p.title, p.body, p.status, p.publish_at, p.pinned, p.comments_enabled, p.notify_on_publish,
          (SELECT count(*)::int FROM public.community_post_views pv WHERE pv.post_id = p.id) AS view_count,
@@ -314,7 +314,8 @@ const ADMIN_VIDEO_SELECT = `
          (SELECT count(*)::int FROM public.community_comments cm WHERE cm.post_id = p.id AND cm.status = 'visible') AS comment_count
     FROM public.community_videos v
     JOIN public.community_posts p ON p.id = v.post_id
-    LEFT JOIN public.community_video_categories c ON c.id = v.category_id`;
+    LEFT JOIN public.community_video_categories c ON c.id = v.category_id
+    LEFT JOIN public.users u ON u.id = p.author_id`;
 
 export async function getAdminVideo(videoId: string) {
   const { rows } = await pool.query(`${ADMIN_VIDEO_SELECT} WHERE v.id = $1`, [videoId]);

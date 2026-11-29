@@ -23,6 +23,7 @@ import {
   listComments,
   reportComment,
   setCommentLike,
+  setCommentPin,
 } from "../services/community/comments.service";
 
 async function access(req: AuthedRequest) {
@@ -90,4 +91,12 @@ export async function reportCommentHandler(req: AuthedRequest, res: Response) {
   const { reason } = ReportSchema.parse(req.body ?? {});
   await reportComment(await access(req), Uuid.parse(req.params.id), reason ?? null);
   res.status(201).json({ success: true });
+}
+
+export async function pinCommentHandler(req: AuthedRequest, res: Response) {
+  const pinned = req.method === "POST";
+  res.json({
+    success: true,
+    data: await setCommentPin(await access(req), Uuid.parse(req.params.id), pinned),
+  });
 }
