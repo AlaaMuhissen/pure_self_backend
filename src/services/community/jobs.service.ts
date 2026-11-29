@@ -11,6 +11,7 @@
 import { withTransaction } from "../../db/transaction";
 import { PLAYBACK_SESSION_TIMEOUT_SECONDS, videoConfigured } from "../../config/community";
 import { syncPendingVideos } from "./videos.service";
+import { announceNewPosts, processDeliveries, sendExpiryReminders } from "./notifications.service";
 
 const JOB_LOCK_KEY = 834_221_908;
 
@@ -21,14 +22,30 @@ export type CommunityJobResult = {
   expiredMemberIds: string[];
   closedSessions: number;
   syncedVideos?: number;
+  notificationsCreated?: number;
+  deliveriesSent?: number;
+  deliveriesFailed?: number;
 };
 
 export async function runCommunityJobs(): Promise<CommunityJobResult> {
   const result = await runDatabaseJobs();
   // Outside the transaction: network calls to the video service
-  if (!result.skipped && videoConfigured()) {
+  if (result.skipped) return result;
+  if (videoConfigured()) {
     result.syncedVideos = await syncPendingVideos().catch(() => 0);
   }
+  // Notifications after the status changes above, so a post that just went
+  // live or a member who just expired is included in this same run
+  const announced = await announceNewPosts().catch((e) => (console.error("[jobs] announce", e), 0));
+  const reminded = await sendExpiryReminders().catch(
+    (e) => (console.error("[jobs] reminders", e), 0),
+  );
+  result.notificationsCreated = announced + reminded;
+  const delivery = await processDeliveries().catch(
+    (e) => (console.error("[jobs] deliveries", e), { sent: 0, failed: 0 }),
+  );
+  result.deliveriesSent = delivery.sent;
+  result.deliveriesFailed = delivery.failed;
   return result;
 }
 

@@ -34,6 +34,8 @@ import {
   moderateComment,
 } from "../../services/community/comments.service";
 import { pool } from "../../db/supabase";
+import { inBackground } from "../../services/community/background";
+import { announceNewPosts } from "../../services/community/notifications.service";
 
 function actor(req: AuthedRequest): Actor {
   const userId = req.auth?.userId;
@@ -75,14 +77,18 @@ export async function getPostHandler(req: AuthedRequest, res: Response) {
 
 export async function createPostHandler(req: AuthedRequest, res: Response) {
   const input = PostSchema.parse(req.body);
-  res.status(201).json({ success: true, data: await createPost(input, actor(req)) });
+  const data = await createPost(input, actor(req));
+  res.status(201).json({ success: true, data });
+  if (data.status === "published") inBackground("announce", announceNewPosts);
 }
 
 export async function updatePostHandler(req: AuthedRequest, res: Response) {
   const input = PostSchema.parse(req.body);
   const id = Uuid.parse(req.params.id);
   await assertCanEditPost(req, id);
-  res.json({ success: true, data: withCanEdit(req, await updatePost(id, input, actor(req))) });
+  const data = await updatePost(id, input, actor(req));
+  res.json({ success: true, data: withCanEdit(req, data) });
+  if (data.status === "published") inBackground("announce", announceNewPosts);
 }
 
 export async function deletePostHandler(req: AuthedRequest, res: Response) {

@@ -200,6 +200,13 @@ BUNNY_STREAM_LIBRARY_ID=...       # numeric library ID
 BUNNY_STREAM_API_KEY=...          # library > API > API key (read/write)
 BUNNY_STREAM_TOKEN_KEY=...        # library > Security > token authentication key
 BUNNY_STREAM_WEBHOOK_SECRET=...   # library > API > read-only API key (signs webhooks)
+
+# Notifications
+RESEND_API_KEY=...                # optional; without it email goes through the Gmail mailer
+EMAIL_FROM="مجتمع أنا <community@your-domain>"   # a verified Resend domain
+VAPID_PUBLIC_KEY=...              # npx web-push generate-vapid-keys
+VAPID_PRIVATE_KEY=...
+VAPID_SUBJECT=mailto:you@your-domain
 ```
 
 ### Run
@@ -276,6 +283,37 @@ URLs that expire after 10 minutes.
 Access is enforced on the server: a member sees posts published on or
 before her access cutoff (the end of her last paid period, or the
 suspension time when suspended with past content kept).
+
+### Notifications
+
+In-app (the bell), email and Web Push. Nothing is sent inside a request:
+`notify()` stores the in-app rows and queues email/push deliveries, and the
+scheduler sends them in batches with retries (1, 4, 9, 16 minutes, then
+marked failed).
+
+| Event | Who | Respects |
+|---|---|---|
+| A post or video goes live (with "notify on publish") | Active members who can read it, staff, not the author | "new posts" or "announcements" toggle |
+| Reply to your comment | The parent comment's author | "replies" toggle |
+| Membership activated | The member | always |
+| Ends within the warning days / has ended | The member, once per period | "reminders" toggle |
+| Admin message to a group | all, active, expiring, expired or pending | "announcements" toggle |
+
+Announcements, activation and admin messages are pushed even when a member
+turned push off for regular posts. Posts published more than 48 h ago are
+never announced. Push to a browser that unsubscribed (404/410) deletes it;
+push is skipped if the member already read the notification in the app.
+
+| Method and path | Who | Purpose |
+|---|---|---|
+| `GET /community/notifications` | signed in | `?limit=&before=` with unread count |
+| `GET /community/notifications/unread` | signed in | Count for the bell |
+| `POST /community/notifications/read` | signed in | `{ all: true }` or `{ ids }` |
+| `GET`, `PUT /community/notification-prefs` | signed in | Email, push and per-kind toggles |
+| `GET /community/push/key` | anyone | VAPID public key |
+| `POST`, `DELETE /community/push-subscriptions` | signed in | Register or remove a browser |
+| `POST /admin/community/notifications` | admin | `{ audience, title, body, link? }` |
+| `GET /admin/community/notifications/stats` | admin | Deliveries in the last 7 days and recent failures |
 
 ### Roles
 

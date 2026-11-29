@@ -31,6 +31,8 @@ import {
 } from "../../services/community/videos.service";
 import { pool } from "../../db/supabase";
 import { HttpError } from "../../libs/httpError";
+import { inBackground } from "../../services/community/background";
+import { announceNewPosts } from "../../services/community/notifications.service";
 
 /** Specialists may change only videos they uploaded; admins may change any. */
 async function assertCanEditVideo(req: AuthedRequest, videoId: string) {
@@ -88,6 +90,7 @@ export async function updateVideoHandler(req: AuthedRequest, res: Response) {
   await assertCanEditVideo(req, id);
   const data = await updateVideoPost(id, toInput(body), actor(req));
   res.json({ success: true, data: withCanEdit(req, data) });
+  if (data.status === "published") inBackground("announce", announceNewPosts);
 }
 
 export async function deleteVideoHandler(req: AuthedRequest, res: Response) {
@@ -105,8 +108,9 @@ export async function retryUploadHandler(req: AuthedRequest, res: Response) {
 
 export async function syncVideoHandler(req: AuthedRequest, res: Response) {
   const id = Uuid.parse(req.params.id);
-  await syncVideo(id);
+  const synced = await syncVideo(id);
   res.json({ success: true, data: withCanEdit(req, await getAdminVideo(id)) });
+  if (synced?.status === "ready") inBackground("announce", announceNewPosts);
 }
 
 export async function listCategoriesHandler(_req: AuthedRequest, res: Response) {
@@ -166,7 +170,8 @@ export async function bunnyWebhookHandler(req: Request, res: Response) {
     return;
   }
   try {
-    await syncByGuid(guid);
+    const v = await syncByGuid(guid);
+    if (v?.status === "ready") inBackground("announce", announceNewPosts);
   } catch (e) {
     // Unknown video or temporary API error: the scheduler re-checks pending videos
     console.error("[bunny webhook]", e instanceof Error ? e.message : e);

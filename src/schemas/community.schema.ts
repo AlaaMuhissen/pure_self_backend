@@ -220,3 +220,46 @@ export const ProgressSchema = z.object({
 });
 
 export const EndPlaybackSchema = z.object({ session_id: Uuid });
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Notifications (Phase 4)
+// ─────────────────────────────────────────────────────────────────────────────
+
+export const NotificationsQuery = z.object({
+  limit: z.coerce.number().int().min(1).max(50).default(20),
+  before: z.coerce.date().optional(),
+});
+
+export const MarkReadSchema = z.union([
+  z.object({ all: z.literal(true) }),
+  z.object({ ids: z.array(Uuid).min(1).max(100) }),
+]);
+
+export const PrefsSchema = z
+  .object({
+    email: z.boolean(),
+    push: z.boolean(),
+    new_posts: z.boolean(),
+    announcements: z.boolean(),
+    replies: z.boolean(),
+    reminders: z.boolean(),
+  })
+  .partial();
+
+export const PushSubscriptionSchema = z.object({
+  endpoint: z
+    .string()
+    .url()
+    .max(1000)
+    .refine((u) => u.startsWith("https://"), "Push endpoint must be https"),
+  keys: z.object({ p256dh: z.string().min(10).max(200), auth: z.string().min(8).max(100) }),
+});
+
+export const PushUnsubscribeSchema = z.object({ endpoint: z.string().url().max(1000) });
+
+export const CustomNotificationSchema = z.object({
+  audience: z.enum(["all", "active", "expiring", "expired", "pending"]),
+  title: z.string().trim().min(2).max(120),
+  body: z.string().trim().max(500).default(""),
+  link: z.string().trim().max(300).nullish(),
+});

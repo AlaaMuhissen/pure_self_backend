@@ -45,6 +45,8 @@
  *   GET    /admin/community/video-categories        POST same, PUT/DELETE /:id
  *   GET    /admin/community/sharing                 accounts that look shared
  *   GET    /admin/community/members/:id/playback    last plays of one member
+ *   POST   /admin/community/notifications           { audience, title, body, link? }
+ *   GET    /admin/community/notifications/stats     deliveries in the last 7 days
  */
 import { Router } from "express";
 import type { NextFunction, Response } from "express";
@@ -64,6 +66,8 @@ import {
   suspendHandler,
   updateSettingsHandler,
   voidPeriodHandler,
+  sendNotificationHandler,
+  notificationStatsHandler,
 } from "../../controllers/admin/community.controller";
 import {
   banHandler,
@@ -175,3 +179,6 @@ adminCommunityRouter.put("/video-categories/:id", updateCategoryHandler);
 adminCommunityRouter.delete("/video-categories/:id", deleteCategoryHandler);
 adminCommunityRouter.get("/sharing", sharingHandler);
 adminCommunityRouter.get("/members/:id/playback", memberPlaybackHandler);
+
+adminCommunityRouter.post("/notifications", sendNotificationHandler);
+adminCommunityRouter.get("/notifications/stats", notificationStatsHandler);

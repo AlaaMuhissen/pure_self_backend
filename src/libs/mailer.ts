@@ -182,3 +182,17 @@ export async function sendBookingConfirmation({
     },
   });
 }
+/**
+ * Generic HTML email through the existing Gmail transporter. Used as the
+ * fallback for community notifications when no sending service is set.
+ */
+export async function sendHtmlEmail(opts: { to: string; subject: string; html: string; text: string }) {
+  if (!process.env.MAIL_USER || !process.env.MAIL_PASS) throw new Error("Email is not configured");
+  await transporter.sendMail({
+    from: `"PureSelf" <${process.env.MAIL_USER}>`,
+    to: opts.to,
+    subject: opts.subject,
+    html: opts.html,
+    text: opts.text,
+  });
+}

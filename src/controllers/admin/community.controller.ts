@@ -32,6 +32,14 @@ import {
   type Actor,
 } from "../../services/community/members.service";
 import { getSettings, updateSettings } from "../../services/community/settings.service";
+import { inBackground } from "../../services/community/background";
+import {
+  deliveryStats,
+  notifyActivated,
+  processDeliveries,
+  sendCustom,
+} from "../../services/community/notifications.service";
+import { CustomNotificationSchema } from "../../schemas/community.schema";
 
 function actor(req: AuthedRequest): Actor {
   const userId = req.auth?.userId;
@@ -63,8 +71,10 @@ export async function addMemberHandler(req: AuthedRequest, res: Response) {
 
 export async function recordPaymentHandler(req: AuthedRequest, res: Response) {
   const body = RecordPaymentSchema.parse(req.body);
-  const result = await recordPayment(Uuid.parse(req.params.id), body, actor(req));
+  const memberId = Uuid.parse(req.params.id);
+  const result = await recordPayment(memberId, body, actor(req));
   res.status(201).json({ success: true, data: result });
+  if (result.became_active) inBackground("activated", () => notifyActivated(memberId));
 }
 
 export async function voidPeriodHandler(req: AuthedRequest, res: Response) {
@@ -121,4 +131,16 @@ export async function auditLogHandler(req: AuthedRequest, res: Response) {
     success: true,
     data: await listAuditLog({ targetType: q.target_type, limit: q.limit, offset: q.offset }),
   });
+}
+
+export async function sendNotificationHandler(req: AuthedRequest, res: Response) {
+  const body = CustomNotificationSchema.parse(req.body);
+  const data = await sendCustom({ ...body, link: body.link || null }, actor(req));
+  res.status(201).json({ success: true, data });
+  // Start sending now instead of waiting for the next scheduler run
+  inBackground("deliveries", () => processDeliveries(200));
+}
+
+export async function notificationStatsHandler(_req: AuthedRequest, res: Response) {
+  res.json({ success: true, data: await deliveryStats() });
 }

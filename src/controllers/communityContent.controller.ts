@@ -15,6 +15,8 @@ import {
   Uuid,
 } from "../schemas/community.schema";
 import { getCommunityAccess } from "../services/community/entitlement.service";
+import { inBackground } from "../services/community/background";
+import { notifyReply } from "../services/community/notifications.service";
 import { getFeed, getMemberPost, setPostLike } from "../services/community/posts.service";
 import {
   createComment,
@@ -64,6 +66,7 @@ export async function createCommentHandler(req: AuthedRequest, res: Response) {
   const body = CommentSchema.parse(req.body);
   const data = await createComment(await access(req), Uuid.parse(req.params.id), body);
   res.status(201).json({ success: true, data });
+  if (data.parent_id) inBackground("reply", () => notifyReply(data.id));
 }
 
 export async function editCommentHandler(req: AuthedRequest, res: Response) {
