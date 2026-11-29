@@ -16,6 +16,20 @@
  *   GET    /admin/community/settings
  *   PUT    /admin/community/settings
  *   GET    /admin/community/audit-log?target_type=&limit=&offset=
+ *
+ *   GET    /admin/community/posts?status=&type=&q=&limit=&offset=
+ *   POST   /admin/community/posts
+ *   GET    /admin/community/posts/:id
+ *   PUT    /admin/community/posts/:id
+ *   DELETE /admin/community/posts/:id
+ *   POST   /admin/community/uploads                 multipart, field "file"
+ *   GET    /admin/community/comments?filter=reported|hidden|recent
+ *   POST   /admin/community/comments/:id/moderate   { action, reason? }
+ *   GET    /admin/community/bans
+ *   POST   /admin/community/bans                    { user_id, reason, until? }
+ *   DELETE /admin/community/bans/:id
+ *   GET    /admin/community/members/:id/extras      ban status + grantable posts
+ *   POST   /admin/community/members/:id/grants/:postId   DELETE same
  */
 import { Router } from "express";
 import type { NextFunction, Response } from "express";
@@ -36,6 +50,22 @@ import {
   updateSettingsHandler,
   voidPeriodHandler,
 } from "../../controllers/admin/community.controller";
+import {
+  banHandler,
+  createPostHandler,
+  deletePostHandler,
+  getPostHandler,
+  grantHandler,
+  liftBanHandler,
+  listBansHandler,
+  listPostsHandler,
+  memberExtrasHandler,
+  moderateHandler,
+  moderationListHandler,
+  updatePostHandler,
+  uploadHandler,
+} from "../../controllers/admin/communityContent.controller";
+import { communityUpload } from "../../services/community/storage.service";
 
 function requireAdmin(req: AuthedRequest, res: Response, next: NextFunction) {
   if (req.auth?.role !== "admin") {
@@ -65,3 +95,20 @@ adminCommunityRouter.get("/settings", getSettingsHandler);
 adminCommunityRouter.put("/settings", updateSettingsHandler);
 
 adminCommunityRouter.get("/audit-log", auditLogHandler);
+
+adminCommunityRouter.get("/posts", listPostsHandler);
+adminCommunityRouter.post("/posts", createPostHandler);
+adminCommunityRouter.get("/posts/:id", getPostHandler);
+adminCommunityRouter.put("/posts/:id", updatePostHandler);
+adminCommunityRouter.delete("/posts/:id", deletePostHandler);
+adminCommunityRouter.post("/uploads", communityUpload, uploadHandler);
+
+adminCommunityRouter.get("/comments", moderationListHandler);
+adminCommunityRouter.post("/comments/:id/moderate", moderateHandler);
+adminCommunityRouter.get("/bans", listBansHandler);
+adminCommunityRouter.post("/bans", banHandler);
+adminCommunityRouter.delete("/bans/:id", liftBanHandler);
+
+adminCommunityRouter.get("/members/:id/extras", memberExtrasHandler);
+adminCommunityRouter.post("/members/:id/grants/:postId", grantHandler);
+adminCommunityRouter.delete("/members/:id/grants/:postId", grantHandler);
