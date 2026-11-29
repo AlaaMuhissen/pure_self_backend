@@ -303,18 +303,19 @@ export async function getAdminPost(id: string) {
 
 export async function listAdminPosts(opts: {
   status: "all" | PostStatus;
-  type: "all" | PostType;
+  type: "all" | "text" | PostType;
   q: string;
   limit: number;
   offset: number;
 }) {
   const params: unknown[] = [];
   const where: string[] = [];
+  if (opts.type === "text") where.push(`p.type <> 'video'`);
   if (opts.status !== "all") {
     params.push(opts.status);
     where.push(`p.status = $${params.length}`);
   }
-  if (opts.type !== "all") {
+  if (opts.type !== "all" && opts.type !== "text") {
     params.push(opts.type);
     where.push(`p.type = $${params.length}`);
   }
@@ -365,9 +366,16 @@ type FeedRow = {
   like_count: number;
   comment_count: number;
   liked_by_me: boolean;
+  video_id: string | null;
+  video_duration: number | null;
+  video_cover_path: string | null;
 };
 
-function shapeFeedRow(r: FeedRow, media: Map<string, unknown[]>) {
+function shapeFeedRow(
+  r: FeedRow,
+  media: Map<string, unknown[]>,
+  covers: Map<string, string> = new Map(),
+) {
   if (!r.readable) {
     return {
       id: r.id,
@@ -391,6 +399,9 @@ function shapeFeedRow(r: FeedRow, media: Map<string, unknown[]>) {
     comment_count: r.comment_count,
     liked_by_me: r.liked_by_me,
     media: media.get(r.id) ?? [],
+    video: r.video_id
+      ? { id: r.video_id, duration_seconds: r.video_duration, cover_url: covers.get(r.id) ?? null }
+      : null,
     locked: false as const,
   };
 }
@@ -398,6 +409,7 @@ function shapeFeedRow(r: FeedRow, media: Map<string, unknown[]>) {
 const FEED_SELECT = (cutoff: string, member: string, user: string) => `
   SELECT p.id, p.type, p.title, p.body, p.publish_at, p.pinned, p.comments_enabled,
          ${readablePostSql(cutoff, member)} AS readable,
+         vid.id AS video_id, vid.duration_seconds AS video_duration, vid.cover_path AS video_cover_path,
          u.name AS author_name,
          (SELECT count(*)::int FROM public.community_likes l WHERE l.post_id = p.id) AS like_count,
          (SELECT count(*)::int FROM public.community_comments c
@@ -405,7 +417,18 @@ const FEED_SELECT = (cutoff: string, member: string, user: string) => `
          EXISTS (SELECT 1 FROM public.community_likes l
                   WHERE l.post_id = p.id AND l.user_id = ${user}::uuid) AS liked_by_me
     FROM public.community_posts p
-    LEFT JOIN public.users u ON u.id = p.author_id`;
+    LEFT JOIN public.users u ON u.id = p.author_id
+    LEFT JOIN public.community_videos vid ON vid.post_id = p.id`;
+
+/** Video posts stay out of member views until their processing is finished. */
+const VIDEO_READY_SQL = `(p.type <> 'video' OR vid.status = 'ready')`;
+
+/** Signed cover URLs for readable video posts, keyed by post id. */
+async function videoCovers(rows: FeedRow[]) {
+  const withCover = rows.filter((r) => r.video_cover_path);
+  const urls = await signPaths(withCover.map((r) => r.video_cover_path!));
+  return new Map(withCover.map((r, i) => [r.id, urls[i]]));
+}
 
 function encodeCursor(publishAt: Date, id: string) {
   return Buffer.from(`${publishAt.toISOString()}|${id}`).toString("base64url");
@@ -439,7 +462,7 @@ export async function getFeed(
   if (!opts.cursor && opts.type === "all") {
     const res = await pool.query<FeedRow>(
       `SELECT * FROM (${FEED_SELECT("$1", "$2", "$3")}
-         WHERE p.status = 'published' AND p.publish_at <= now() AND p.pinned) x
+         WHERE p.status = 'published' AND p.publish_at <= now() AND p.pinned AND ${VIDEO_READY_SQL}) x
         WHERE x.readable
         ORDER BY x.pinned DESC, x.publish_at DESC
         LIMIT 5`,
@@ -461,7 +484,7 @@ export async function getFeed(
 
   const { rows } = await pool.query<FeedRow>(
     `${FEED_SELECT("$1", "$2", "$3")}
-      WHERE p.status = 'published' AND p.publish_at <= now()
+      WHERE p.status = 'published' AND p.publish_at <= now() AND ${VIDEO_READY_SQL}
         ${typeSql} ${keyset}
         AND NOT (p.id = ANY($${excludeIdx}::uuid[]))
       ORDER BY p.publish_at DESC, p.id DESC
@@ -472,12 +495,13 @@ export async function getFeed(
   const hasMore = rows.length > opts.limit;
   const page = rows.slice(0, opts.limit);
   const last = page[page.length - 1];
-  const readableIds = [...pinned, ...page].filter((r) => r.readable).map((r) => r.id);
-  const media = await mediaFor(readableIds);
+  const readable = [...pinned, ...page].filter((r) => r.readable);
+  const media = await mediaFor(readable.map((r) => r.id));
+  const covers = await videoCovers(readable);
 
   return {
-    pinned: pinned.map((r) => shapeFeedRow(r, media)),
-    items: page.map((r) => shapeFeedRow(r, media)),
+    pinned: pinned.map((r) => shapeFeedRow(r, media, covers)),
+    items: page.map((r) => shapeFeedRow(r, media, covers)),
     next_cursor: hasMore && last ? encodeCursor(last.publish_at, last.id) : null,
   };
 }
@@ -487,7 +511,7 @@ export async function getMemberPost(access: CommunityAccess, postId: string) {
   requireCommunityAccess(access);
   const { rows } = await pool.query<FeedRow>(
     `${FEED_SELECT("$1", "$2", "$3")}
-      WHERE p.id = $4 AND p.status = 'published' AND p.publish_at <= now()`,
+      WHERE p.id = $4 AND p.status = 'published' AND p.publish_at <= now() AND ${VIDEO_READY_SQL}`,
     [access.cutoff, access.member?.id ?? null, access.userId, postId],
   );
   const row = rows[0];
@@ -499,7 +523,8 @@ export async function getMemberPost(access: CommunityAccess, postId: string) {
     );
   }
   const media = row.readable ? await mediaFor([postId]) : new Map();
-  return shapeFeedRow(row, media);
+  const covers = row.readable ? await videoCovers([row]) : new Map<string, string>();
+  return shapeFeedRow(row, media, covers);
 }
 
 /** Readable check used by likes and comments. */

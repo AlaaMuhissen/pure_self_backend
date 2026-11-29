@@ -124,7 +124,11 @@ export async function recalcMember(client: PoolClient, memberId: string): Promis
   const member = rows[0];
   if (!member) throw new Error("Not found");
 
-  const { rows: agg } = await client.query<{ entitled_until: Date | null; covering: boolean; lapsed: boolean }>(
+  const { rows: agg } = await client.query<{
+    entitled_until: Date | null;
+    covering: boolean;
+    lapsed: boolean;
+  }>(
     `SELECT max(ends_at) AS entitled_until,
             bool_or(starts_at <= now() AND ends_at > now()) AS covering,
             max(ends_at) <= now() AS lapsed

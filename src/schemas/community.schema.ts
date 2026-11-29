@@ -123,7 +123,7 @@ export const PostSchema = z.object({
 
 export const AdminPostsQuery = z.object({
   status: z.enum(["all", "draft", "scheduled", "published", "archived"]).default("all"),
-  type: z.enum(["all", "post", "announcement", "video"]).default("all"),
+  type: z.enum(["all", "text", "post", "announcement", "video"]).default("all"),
   q: trimmed(100).default(""),
   limit: z.coerce.number().int().min(1).max(100).default(30),
   offset: z.coerce.number().int().min(0).default(0),
@@ -169,3 +169,54 @@ export const BanSchema = z.object({
   reason: z.string().trim().min(2).max(500),
   until: z.coerce.date().nullish(),
 });
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Videos (Phase 3)
+// ─────────────────────────────────────────────────────────────────────────────
+
+export const VideoPostSchema = z.object({
+  title: z.string().trim().min(1).max(200),
+  body: z.string().max(100_000).default(""),
+  status: z.enum(["draft", "scheduled", "published", "archived"]),
+  publish_at: z.coerce.date().nullish(),
+  pinned: z.boolean().default(false),
+  comments_enabled: z.boolean().default(true),
+  notify_on_publish: z.boolean().default(true),
+  category_id: Uuid.nullable().default(null),
+  cover_path: z.string().max(200).nullable().default(null),
+});
+
+export const AdminVideosQuery = z.object({
+  q: trimmed(100).default(""),
+  category_id: Uuid.optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(30),
+  offset: z.coerce.number().int().min(0).default(0),
+});
+
+export const LibraryQuery = z.object({
+  category_id: Uuid.optional(),
+  q: trimmed(100).default(""),
+  limit: z.coerce.number().int().min(1).max(48).default(24),
+  offset: z.coerce.number().int().min(0).default(0),
+});
+
+export const CategorySchema = z.object({
+  name: z.string().trim().min(1).max(80),
+  position: z.coerce.number().int().min(0).max(1000).default(0),
+});
+
+export const ProgressSchema = z.object({
+  session_id: Uuid,
+  position_seconds: z.coerce
+    .number()
+    .min(0)
+    .max(24 * 3600),
+  duration_seconds: z.coerce
+    .number()
+    .min(0)
+    .max(24 * 3600)
+    .nullish(),
+  ended: z.boolean().default(false),
+});
+
+export const EndPlaybackSchema = z.object({ session_id: Uuid });
