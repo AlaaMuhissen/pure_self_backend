@@ -247,6 +247,25 @@ refuses to continue if an applied file changed.
 | `POST /admin/community/members/:id/notes` | admin | Private note |
 | `GET`, `PUT /admin/community/settings` | admin | Price, WhatsApp, texts, limits |
 | `GET /admin/community/audit-log` | admin | Every admin change |
+| `GET /community/feed` | member | `?cursor=&limit=&type=`. Pinned first, then newest. Locked posts return title and date only |
+| `GET /community/posts/:id` | member | One post with signed media URLs; records the view |
+| `POST`, `DELETE /community/posts/:id/like` | active member | Like or unlike |
+| `GET`, `POST /community/posts/:id/comments` | member / active member | Threads (one level of replies) and new comments |
+| `PATCH`, `DELETE /community/comments/:id` | author (admin can delete) | Edit within 15 minutes, delete any time |
+| `POST`, `DELETE /community/comments/:id/like` | active member | Like a comment |
+| `POST /community/comments/:id/report` | member | Report for moderation |
+| `GET`, `POST /admin/community/posts` | admin | List and create posts and announcements |
+| `GET`, `PUT`, `DELETE /admin/community/posts/:id` | admin | Edit, schedule, pin, archive, delete |
+| `POST /admin/community/uploads` | admin | Multipart `file`: JPEG, PNG, WebP, GIF or PDF, 25 MB, bytes checked against the type |
+| `GET /admin/community/comments` | admin | `?filter=reported|hidden|recent` moderation queue |
+| `POST /admin/community/comments/:id/moderate` | admin | `{ action: hide|restore|delete|dismiss, reason? }` |
+| `GET`, `POST /admin/community/bans`, `DELETE /admin/community/bans/:id` | admin | Comment bans (reading stays allowed) |
+| `GET /admin/community/members/:id/extras` | admin | Ban status and posts that can be granted |
+| `POST`, `DELETE /admin/community/members/:id/grants/:postId` | admin | Give one locked post to one member |
+
+Post bodies are sanitized on the server (simple formatting and links only).
+Images and PDFs live in the private bucket and are served through signed
+URLs that expire after 10 minutes.
 
 Access is enforced on the server: a member sees posts published on or
 before her access cutoff (the end of her last paid period, or the

@@ -1,5 +1,6 @@
 import type { Request, Response, NextFunction } from "express";
 import { ZodError } from "zod";
+import { MulterError } from "multer";
 import type { ApiResponse } from "../types";
 import { HttpError } from "../libs/httpError";
 
@@ -26,6 +27,15 @@ export function errorHandler(
 
   if (err instanceof HttpError) {
     res.status(err.status).json({ success: false, error: err.message } satisfies ApiResponse);
+    return;
+  }
+
+  if (err instanceof MulterError) {
+    const tooBig = err.code === "LIMIT_FILE_SIZE";
+    res.status(tooBig ? 413 : 400).json({
+      success: false,
+      error: tooBig ? "File is too large" : "Invalid upload",
+    } satisfies ApiResponse);
     return;
   }
 

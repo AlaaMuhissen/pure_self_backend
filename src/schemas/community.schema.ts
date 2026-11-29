@@ -92,7 +92,80 @@ export const SettingsSchema = z
   .partial();
 
 export const AuditQuery = z.object({
-  target_type: z.enum(["member", "settings", "post", "comment", "video"]).optional(),
+  target_type: z.enum(["member", "settings", "post", "comment", "video", "user"]).optional(),
   limit: z.coerce.number().int().min(1).max(200).default(100),
   offset: z.coerce.number().int().min(0).default(0),
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Posts, comments, moderation (Phase 2)
+// ─────────────────────────────────────────────────────────────────────────────
+
+const MediaSchema = z.object({
+  storage_path: z.string().max(200),
+  kind: z.enum(["image", "file"]),
+  file_name: trimmed(200).nullish(),
+  mime_type: trimmed(100).nullish(),
+  size_bytes: z.coerce.number().int().min(0).nullish(),
+});
+
+export const PostSchema = z.object({
+  type: z.enum(["post", "announcement"]).default("post"),
+  title: z.string().trim().min(1).max(200),
+  body: z.string().max(100_000).default(""),
+  status: z.enum(["draft", "scheduled", "published", "archived"]),
+  publish_at: z.coerce.date().nullish(),
+  pinned: z.boolean().default(false),
+  comments_enabled: z.boolean().default(true),
+  notify_on_publish: z.boolean().default(true),
+  media: z.array(MediaSchema).max(12).default([]),
+});
+
+export const AdminPostsQuery = z.object({
+  status: z.enum(["all", "draft", "scheduled", "published", "archived"]).default("all"),
+  type: z.enum(["all", "post", "announcement", "video"]).default("all"),
+  q: trimmed(100).default(""),
+  limit: z.coerce.number().int().min(1).max(100).default(30),
+  offset: z.coerce.number().int().min(0).default(0),
+});
+
+export const FeedQuery = z.object({
+  cursor: z.string().max(200).optional(),
+  limit: z.coerce.number().int().min(1).max(30).default(10),
+  type: z.enum(["all", "post", "announcement", "video"]).default("all"),
+});
+
+export const CommentsQuery = z.object({
+  limit: z.coerce.number().int().min(1).max(50).default(30),
+  offset: z.coerce.number().int().min(0).default(0),
+});
+
+export const CommentSchema = z.object({
+  body: z.string().trim().min(1).max(2000),
+  parent_id: Uuid.nullish(),
+});
+
+export const EditCommentSchema = z.object({
+  body: z.string().trim().min(1).max(2000),
+});
+
+export const ReportSchema = z.object({
+  reason: trimmed(500).nullish(),
+});
+
+export const ModerationQuery = z.object({
+  filter: z.enum(["reported", "hidden", "recent"]).default("reported"),
+  limit: z.coerce.number().int().min(1).max(100).default(50),
+  offset: z.coerce.number().int().min(0).default(0),
+});
+
+export const ModerateSchema = z.object({
+  action: z.enum(["hide", "restore", "delete", "dismiss"]),
+  reason: trimmed(500).nullish(),
+});
+
+export const BanSchema = z.object({
+  user_id: Uuid,
+  reason: z.string().trim().min(2).max(500),
+  until: z.coerce.date().nullish(),
 });
