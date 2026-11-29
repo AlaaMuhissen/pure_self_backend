@@ -246,7 +246,7 @@ refuses to continue if an applied file changed.
 | Method and path | Who | Purpose |
 |---|---|---|
 | `GET /community/landing` | anyone | Price, period, landing text, terms |
-| `GET /community/me` | signed in | Membership status, access cutoff, days left, renewal link |
+| `GET /community/me` | signed in | Membership status, access cutoff, days left, renewal link, her video progress (available and completed) |
 | `POST /community/join` | signed in | Join or renewal request (`{ "accept_terms": true }`), returns the WhatsApp link |
 | `GET /admin/community/overview` | admin | Counts by status, revenue this month, pending and expiring lists |
 | `GET /admin/community/analytics` | admin | `?from=YYYY-MM-DD&to=YYYY-MM-DD` (up to two years): members, revenue, renewals, engagement, top posts, video completion. See Analytics below |

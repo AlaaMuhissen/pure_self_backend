@@ -11,7 +11,13 @@ import { withTransaction } from "../../db/transaction";
 import { APP_TIMEZONE } from "../../config/app";
 import { badRequest, conflict } from "../../libs/httpError";
 import { logAudit } from "./audit.service";
-import { recalcMember, cutoffFor, type MemberRow, type MemberStatus } from "./entitlement.service";
+import {
+  recalcMember,
+  cutoffFor,
+  readablePostSql,
+  type MemberRow,
+  type MemberStatus,
+} from "./entitlement.service";
 import { buildWhatsappLink, getSettings } from "./settings.service";
 
 const DAY_MS = 86_400_000;
@@ -74,6 +80,8 @@ export type MyMembership = {
   terms_accepted: boolean;
   suspend_mode: MemberRow["suspend_mode"];
   renew_whatsapp_link: string | null;
+  /** Her own video progress: ready videos she can open, and how many she finished. */
+  progress: { videos_available: number; videos_completed: number } | null;
 };
 
 export async function getMyMembership(userId: string): Promise<MyMembership> {
@@ -97,12 +105,27 @@ export async function getMyMembership(userId: string): Promise<MyMembership> {
       ? Math.max(0, Math.ceil((until.getTime() - now) / DAY_MS))
       : null;
   const cutoff = cutoffFor(member);
+  const hasAccess = isStaff || cutoff !== null;
+
+  let progress: MyMembership["progress"] = null;
+  if (hasAccess) {
+    const { rows: pr } = await pool.query<{ available: number; completed: number }>(
+      `SELECT count(*)::int AS available,
+              count(*) FILTER (WHERE g.completed)::int AS completed
+         FROM public.community_posts p
+         JOIN public.community_videos v ON v.post_id = p.id AND v.status = 'ready'
+         LEFT JOIN public.community_video_progress g ON g.video_id = v.id AND g.user_id = $3
+        WHERE ${readablePostSql("$1", "$2")}`,
+      [isStaff ? "infinity" : cutoff, member?.id ?? null, userId],
+    );
+    progress = { videos_available: pr[0].available, videos_completed: pr[0].completed };
+  }
 
   return {
     status: member?.status ?? "none",
     is_admin: isAdmin,
     is_specialist: row?.role === "specialist",
-    has_access: isStaff || cutoff !== null,
+    has_access: hasAccess,
     can_interact: isStaff || member?.status === "active",
     entitled_until: until,
     access_cutoff: cutoff,
@@ -115,6 +138,7 @@ export async function getMyMembership(userId: string): Promise<MyMembership> {
     renew_whatsapp_link: member
       ? buildWhatsappLink(settings, settings.renew_whatsapp_message, user)
       : null,
+    progress,
   };
 }
 
