@@ -562,6 +562,13 @@ export async function startPlayback(
   if (!v) throw new Error("Not found");
   if (!v.readable) throw new HttpError(403, "This post is locked");
 
+  const start =
+    v.position_seconds &&
+    !v.completed &&
+    (!v.duration_seconds || v.position_seconds < v.duration_seconds - 5)
+      ? v.position_seconds
+      : 0;
+
   const settings = await getSettings();
   const sessionId = await withTransaction(async (client) => {
     // Serialise playback starts per member so two devices can't both win
@@ -587,9 +594,10 @@ export async function startPlayback(
       [access.userId, Math.max(0, settings.max_concurrent_streams - 1)],
     );
     const { rows: s } = await client.query<{ id: string }>(
-      `INSERT INTO public.community_playback_sessions (user_id, video_id, ip, user_agent)
-       VALUES ($1, $2, $3, $4) RETURNING id`,
-      [access.userId, videoId, ip, userAgent?.slice(0, 300) ?? null],
+      `INSERT INTO public.community_playback_sessions
+         (user_id, video_id, ip, user_agent, last_position, last_report_at)
+       VALUES ($1, $2, $3, $4, $5, now()) RETURNING id`,
+      [access.userId, videoId, ip, userAgent?.slice(0, 300) ?? null, start],
     );
     await client.query(
       `INSERT INTO public.community_post_views (post_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
@@ -599,12 +607,6 @@ export async function startPlayback(
   });
 
   const player = bunny.embedUrl(v.provider_video_id);
-  const start =
-    v.position_seconds &&
-    !v.completed &&
-    (!v.duration_seconds || v.position_seconds < v.duration_seconds - 5)
-      ? v.position_seconds
-      : 0;
   return {
     session_id: sessionId,
     player_url: player.url,
@@ -662,10 +664,19 @@ export async function saveProgress(
   await pool.query(
     `UPDATE public.community_playback_sessions
         SET last_seen_at = now(),
+            -- Count forward movement only, and never more than the real time
+            -- since the last report (+2 s slack), so pauses and skips don't count
+            watched_seconds = watched_seconds + CASE
+              WHEN last_position IS NOT NULL AND last_report_at IS NOT NULL AND $2::int > last_position
+              THEN LEAST($2::int - last_position,
+                         floor(extract(epoch FROM now() - last_report_at))::int + 2)
+              ELSE 0 END,
+            last_position = $2::int,
+            last_report_at = now(),
             ended_at = CASE WHEN ended_reason = 'timeout' THEN NULL ELSE ended_at END,
             ended_reason = CASE WHEN ended_reason = 'timeout' THEN NULL ELSE ended_reason END
       WHERE id = $1`,
-    [input.session_id],
+    [input.session_id, position],
   );
   // Never lose a completion; keep the latest position for resume
   await pool.query(
