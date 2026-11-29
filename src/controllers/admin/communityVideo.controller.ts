@@ -66,10 +66,8 @@ export async function videoStatusHandler(_req: AuthedRequest, res: Response) {
 
 export async function listVideosHandler(req: AuthedRequest, res: Response) {
   const q = AdminVideosQuery.parse(req.query);
-  res.json({
-    success: true,
-    data: await listAdminVideos({ ...q, category_id: q.category_id ?? null }),
-  });
+  const data = await listAdminVideos({ ...q, category_id: q.category_id ?? null });
+  res.json({ success: true, data: { ...data, items: data.items.map((i) => withCanEdit(req, i)) } });
 }
 
 export async function getVideoHandler(req: AuthedRequest, res: Response) {
@@ -86,10 +84,10 @@ export async function createVideoHandler(req: AuthedRequest, res: Response) {
 
 export async function updateVideoHandler(req: AuthedRequest, res: Response) {
   const body = VideoPostSchema.parse(req.body);
-  res.json({
-    success: true,
-    data: await updateVideoPost(Uuid.parse(req.params.id), toInput(body), actor(req)),
-  });
+  const id = Uuid.parse(req.params.id);
+  await assertCanEditVideo(req, id);
+  const data = await updateVideoPost(id, toInput(body), actor(req));
+  res.json({ success: true, data: withCanEdit(req, data) });
 }
 
 export async function deleteVideoHandler(req: AuthedRequest, res: Response) {
