@@ -272,7 +272,7 @@ export async function deletePost(id: string, actor: Actor) {
 }
 
 const ADMIN_POST_COLUMNS = `
-  p.id, p.type, p.title, p.body, p.status, p.publish_at, p.pinned, p.pinned_at,
+  p.id, p.author_id, p.type, p.title, p.body, p.status, p.publish_at, p.pinned, p.pinned_at,
   p.comments_enabled, p.notify_on_publish, p.created_at, p.updated_at, p.archived_at,
   u.name AS author_name,
   (SELECT count(*)::int FROM public.community_likes l WHERE l.post_id = p.id) AS like_count,
@@ -350,7 +350,7 @@ export async function listAdminPosts(opts: {
 // ─────────────────────────────────────────────────────────────────────────────
 
 export function requireCommunityAccess(access: CommunityAccess) {
-  if (!access.isAdmin && !access.cutoff) throw new HttpError(403, "Community membership required");
+  if (!access.isStaff && !access.cutoff) throw new HttpError(403, "Community membership required");
 }
 
 type FeedRow = {
@@ -363,6 +363,7 @@ type FeedRow = {
   comments_enabled: boolean;
   readable: boolean;
   author_name: string | null;
+  author_role: string | null;
   like_count: number;
   comment_count: number;
   liked_by_me: boolean;
@@ -395,6 +396,7 @@ function shapeFeedRow(
     pinned: r.pinned,
     comments_enabled: r.comments_enabled,
     author_name: r.author_name,
+    author_is_specialist: r.author_role === "specialist",
     like_count: r.like_count,
     comment_count: r.comment_count,
     liked_by_me: r.liked_by_me,
@@ -410,7 +412,7 @@ const FEED_SELECT = (cutoff: string, member: string, user: string) => `
   SELECT p.id, p.type, p.title, p.body, p.publish_at, p.pinned, p.comments_enabled,
          ${readablePostSql(cutoff, member)} AS readable,
          vid.id AS video_id, vid.duration_seconds AS video_duration, vid.cover_path AS video_cover_path,
-         u.name AS author_name,
+         u.name AS author_name, u.role AS author_role,
          (SELECT count(*)::int FROM public.community_likes l WHERE l.post_id = p.id) AS like_count,
          (SELECT count(*)::int FROM public.community_comments c
            WHERE c.post_id = p.id AND c.status = 'visible') AS comment_count,
@@ -554,7 +556,7 @@ export async function assertCanInteract(access: CommunityAccess) {
   if (!access.canInteract) {
     throw new HttpError(403, "Only active members can like and comment");
   }
-  if (!access.isAdmin && (await hasActiveBan(access.userId))) {
+  if (!access.isStaff && (await hasActiveBan(access.userId))) {
     throw new HttpError(403, "You can't comment or like right now");
   }
 }

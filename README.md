@@ -277,6 +277,18 @@ Access is enforced on the server: a member sees posts published on or
 before her access cutoff (the end of her last paid period, or the
 suspension time when suspended with past content kept).
 
+### Roles
+
+| Role | Community access | Can do |
+|---|---|---|
+| admin | Everything, no membership needed | Everything |
+| specialist | Everything, no membership needed | Write posts and upload videos (edit and delete only her own), comment with a "specialist" label even when comments are closed, pin one comment per post |
+| user | By membership (see access rules) | Read, like, comment, report |
+
+Specialists use `/admin/community/posts`, `/uploads`, `/videos` and
+`GET /video-categories`; every other `/admin/community` route is admin only.
+Their changes are in the audit log like the admin's.
+
 ### Video library (Bunny Stream)
 
 | Method and path | Who | Purpose |

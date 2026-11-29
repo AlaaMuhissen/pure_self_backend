@@ -30,6 +30,24 @@ import {
   updateVideoPost,
 } from "../../services/community/videos.service";
 import { pool } from "../../db/supabase";
+import { HttpError } from "../../libs/httpError";
+
+/** Specialists may change only videos they uploaded; admins may change any. */
+async function assertCanEditVideo(req: AuthedRequest, videoId: string) {
+  if (req.auth?.role === "admin") return;
+  const { rows } = await pool.query<{ author_id: string | null }>(
+    `SELECT p.author_id FROM public.community_videos v
+       JOIN public.community_posts p ON p.id = v.post_id WHERE v.id = $1`,
+    [videoId],
+  );
+  if (!rows[0]) throw new Error("Not found");
+  if (rows[0].author_id !== req.auth?.userId)
+    throw new HttpError(403, "You can only edit your own videos");
+}
+
+function withCanEdit<T extends { author_id?: string | null }>(req: AuthedRequest, item: T) {
+  return { ...item, can_edit: req.auth?.role === "admin" || item.author_id === req.auth?.userId };
+}
 
 function actor(req: AuthedRequest): Actor {
   const userId = req.auth?.userId;
@@ -55,7 +73,10 @@ export async function listVideosHandler(req: AuthedRequest, res: Response) {
 }
 
 export async function getVideoHandler(req: AuthedRequest, res: Response) {
-  res.json({ success: true, data: await getAdminVideo(Uuid.parse(req.params.id)) });
+  res.json({
+    success: true,
+    data: withCanEdit(req, await getAdminVideo(Uuid.parse(req.params.id))),
+  });
 }
 
 export async function createVideoHandler(req: AuthedRequest, res: Response) {
@@ -72,17 +93,22 @@ export async function updateVideoHandler(req: AuthedRequest, res: Response) {
 }
 
 export async function deleteVideoHandler(req: AuthedRequest, res: Response) {
-  await deleteVideoPost(Uuid.parse(req.params.id), actor(req));
+  const id = Uuid.parse(req.params.id);
+  await assertCanEditVideo(req, id);
+  await deleteVideoPost(id, actor(req));
   res.json({ success: true });
 }
 
 export async function retryUploadHandler(req: AuthedRequest, res: Response) {
-  res.json({ success: true, data: await retryUpload(Uuid.parse(req.params.id)) });
+  const id = Uuid.parse(req.params.id);
+  await assertCanEditVideo(req, id);
+  res.json({ success: true, data: await retryUpload(id) });
 }
 
 export async function syncVideoHandler(req: AuthedRequest, res: Response) {
-  await syncVideo(Uuid.parse(req.params.id));
-  res.json({ success: true, data: await getAdminVideo(Uuid.parse(req.params.id)) });
+  const id = Uuid.parse(req.params.id);
+  await syncVideo(id);
+  res.json({ success: true, data: withCanEdit(req, await getAdminVideo(id)) });
 }
 
 export async function listCategoriesHandler(_req: AuthedRequest, res: Response) {

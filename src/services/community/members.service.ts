@@ -62,6 +62,7 @@ async function endOpenPlayback(client: PoolClient, userId: string) {
 export type MyMembership = {
   status: MemberStatus | "none";
   is_admin: boolean;
+  is_specialist: boolean;
   has_access: boolean;
   can_interact: boolean;
   entitled_until: Date | null;
@@ -86,6 +87,7 @@ export async function getMyMembership(userId: string): Promise<MyMembership> {
   );
   const row = rows[0];
   const isAdmin = row?.role === "admin";
+  const isStaff = isAdmin || row?.role === "specialist";
   const member = row?.id ? (row as MemberRow) : null;
 
   const now = Date.now();
@@ -99,8 +101,9 @@ export async function getMyMembership(userId: string): Promise<MyMembership> {
   return {
     status: member?.status ?? "none",
     is_admin: isAdmin,
-    has_access: isAdmin || cutoff !== null,
-    can_interact: isAdmin || member?.status === "active",
+    is_specialist: row?.role === "specialist",
+    has_access: isStaff || cutoff !== null,
+    can_interact: isStaff || member?.status === "active",
     entitled_until: until,
     access_cutoff: cutoff,
     days_left: daysLeft,

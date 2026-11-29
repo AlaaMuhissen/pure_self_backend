@@ -14,6 +14,7 @@
  *   DELETE /community/comments/:id                     (author or admin)
  *   POST   /community/comments/:id/like     DELETE same
  *   POST   /community/comments/:id/report   { reason? }
+ *   POST   /community/comments/:id/pin      DELETE same   (admin or specialist)
  *   GET    /community/videos?category_id=&q=&limit=&offset=
  *   GET    /community/videos/continue
  *   GET    /community/videos/:id
@@ -36,6 +37,7 @@ import {
   likeCommentHandler,
   likePostHandler,
   listCommentsHandler,
+  pinCommentHandler,
   postHandler,
   reportCommentHandler,
 } from "../controllers/communityContent.controller";
@@ -69,6 +71,8 @@ communityRouter.delete("/comments/:id", ...write, deleteCommentHandler);
 communityRouter.post("/comments/:id/like", ...write, likeCommentHandler);
 communityRouter.delete("/comments/:id/like", ...write, likeCommentHandler);
 communityRouter.post("/comments/:id/report", ...write, reportCommentHandler);
+communityRouter.post("/comments/:id/pin", ...write, pinCommentHandler);
+communityRouter.delete("/comments/:id/pin", ...write, pinCommentHandler);
 
 communityRouter.get("/videos", ...read, libraryHandler);
 communityRouter.get("/videos/continue", ...read, continueHandler);

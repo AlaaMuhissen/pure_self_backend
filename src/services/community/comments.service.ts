@@ -8,6 +8,8 @@
  *     can still read but not comment or like.
  *   - A reply to a reply is attached to the top-level comment, so threads
  *     stay one level deep.
+ *   - Staff (admin or specialist) can pin one top-level comment per post; it
+ *     is listed first.
  *   - Authors can edit within 15 minutes and delete any time. Deleting or
  *     hiding never removes the row: a removed comment that has replies shows
  *     as a placeholder so the thread still makes sense.
@@ -31,6 +33,7 @@ type CommentRow = {
   status: "visible" | "hidden" | "deleted";
   edited_at: Date | null;
   created_at: Date;
+  pinned_at: Date | null;
   author_name: string | null;
   author_image: string | null;
   author_role: string;
@@ -40,7 +43,7 @@ type CommentRow = {
 };
 
 const COMMENT_SELECT = `
-  SELECT c.id, c.post_id, c.user_id, c.parent_id, c.body, c.status, c.edited_at, c.created_at,
+  SELECT c.id, c.post_id, c.user_id, c.parent_id, c.body, c.status, c.edited_at, c.created_at, c.pinned_at,
          u.name AS author_name, u.profile_image AS author_image, u.role AS author_role,
          (SELECT count(*)::int FROM public.community_comment_likes l WHERE l.comment_id = c.id) AS like_count,
          EXISTS (SELECT 1 FROM public.community_comment_likes l
@@ -66,11 +69,14 @@ function shape(c: CommentRow, access: CommunityAccess) {
       name: c.author_name ?? "عضوة",
       image: c.author_image,
       is_admin: c.author_role === "admin",
+      is_specialist: c.author_role === "specialist",
       is_me: mine,
     },
     like_count: c.like_count,
     liked_by_me: c.liked_by_me,
     reported_by_me: c.reported_by_me,
+    pinned: Boolean(c.pinned_at),
+    can_pin: access.isStaff && !removed && c.parent_id === null,
     can_edit: mine && !removed && ageMin <= EDIT_WINDOW_MINUTES,
     can_delete: !removed && (mine || access.isAdmin),
   };
@@ -91,7 +97,7 @@ export async function listComments(
         AND (c.status = 'visible' OR $5::boolean OR EXISTS (
               SELECT 1 FROM public.community_comments r
                WHERE r.parent_id = c.id AND r.status = 'visible'))
-      ORDER BY c.created_at ASC
+      ORDER BY (c.pinned_at IS NOT NULL AND c.status = 'visible') DESC, c.created_at ASC
       LIMIT $3 OFFSET $4`,
     [postId, access.userId, opts.limit, opts.offset, access.isAdmin],
   );
@@ -140,7 +146,7 @@ export async function createComment(
 ) {
   await assertCanInteract(access);
   const post = await assertReadable(access, postId);
-  if (!post.comments_enabled && !access.isAdmin)
+  if (!post.comments_enabled && !access.isStaff)
     throw new HttpError(403, "Comments are closed on this post");
 
   const body = input.body.trim();
@@ -192,9 +198,10 @@ export async function deleteOwnComment(access: CommunityAccess, id: string) {
   if (!mine && !access.isAdmin) throw new HttpError(403, "Forbidden");
   if (c.status === "deleted") return;
   await withTransaction(async (client) => {
-    await client.query(`UPDATE public.community_comments SET status = 'deleted' WHERE id = $1`, [
-      id,
-    ]);
+    await client.query(
+      `UPDATE public.community_comments SET status = 'deleted', pinned_at = NULL, pinned_by = NULL WHERE id = $1`,
+      [id],
+    );
     if (!mine) {
       await client.query(
         `UPDATE public.community_comment_reports SET resolved_at = now(), resolved_by = $2
@@ -312,7 +319,8 @@ export async function moderateComment(
 
     if (action === "hide") {
       await client.query(
-        `UPDATE public.community_comments SET status = 'hidden', hidden_by = $2, hidden_reason = $3 WHERE id = $1`,
+        `UPDATE public.community_comments SET status = 'hidden', hidden_by = $2, hidden_reason = $3,
+                pinned_at = NULL, pinned_by = NULL WHERE id = $1`,
         [id, actor.userId, reason],
       );
     } else if (action === "restore") {
@@ -321,9 +329,10 @@ export async function moderateComment(
         [id],
       );
     } else if (action === "delete") {
-      await client.query(`UPDATE public.community_comments SET status = 'deleted' WHERE id = $1`, [
-        id,
-      ]);
+      await client.query(
+        `UPDATE public.community_comments SET status = 'deleted', pinned_at = NULL, pinned_by = NULL WHERE id = $1`,
+        [id],
+      );
     }
     // Every moderation decision closes the open reports on that comment
     await client.query(
@@ -437,4 +446,44 @@ export async function getActiveBan(userId: string) {
     [userId],
   );
   return rows[0] ?? null;
+}
+
+/**
+ * Pins (or unpins) a top-level comment. Staff only. Pinning replaces the
+ * post's previous pin, so there is never more than one.
+ */
+export async function setCommentPin(access: CommunityAccess, id: string, pinned: boolean) {
+  if (!access.isStaff) throw new HttpError(403, "Forbidden");
+  const c = await getComment(id, access);
+  if (c.parent_id) throw badRequest("Only top-level comments can be pinned");
+  if (pinned && c.status !== "visible") throw new Error("Not found");
+  await withTransaction(async (client) => {
+    if (pinned) {
+      await client.query(
+        `UPDATE public.community_comments SET pinned_at = NULL, pinned_by = NULL
+          WHERE post_id = $1 AND pinned_at IS NOT NULL AND id <> $2`,
+        [c.post_id, id],
+      );
+      await client.query(
+        `UPDATE public.community_comments SET pinned_at = COALESCE(pinned_at, now()), pinned_by = $2 WHERE id = $1`,
+        [id, access.userId],
+      );
+    } else {
+      await client.query(
+        `UPDATE public.community_comments SET pinned_at = NULL, pinned_by = NULL WHERE id = $1`,
+        [id],
+      );
+    }
+    await logAudit(
+      {
+        actorId: access.userId,
+        action: pinned ? "comment.pin" : "comment.unpin",
+        targetType: "comment",
+        targetId: id,
+        after: { post_id: c.post_id },
+      },
+      client,
+    );
+  });
+  return { pinned };
 }
