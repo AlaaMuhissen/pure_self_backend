@@ -14,9 +14,9 @@ import { getAuth } from "@clerk/express";
 import { z } from "zod";
 import { pool } from "../db/supabase";
 import { CreateBlockSchema } from "../schemas/specialistSchedule.schema";
+import { getDbUserId, assertSpecialist } from "../libs/user";
+import { statusForError } from "../middleware/error.middleware";
 import {
-  getDbUserId,
-  assertSpecialist,
   getScheduleBookings,
   groupBookingsByDay,
   listScheduleBlocks,
@@ -36,12 +36,6 @@ function getClerkUserId(req: Request): string {
   return userId;
 }
 
-function statusForError(msg: string): number {
-  if (msg === "Unauthorized") return 401;
-  if (msg === "Forbidden")    return 403;
-  if (msg === "UserNotFound") return 404;
-  return 400;
-}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // GET /schedule?from=YYYY-MM-DD&to=YYYY-MM-DD
@@ -55,9 +49,8 @@ export async function getScheduleHandler(req: Request, res: Response) {
     const from = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).parse(req.query.from);
     const to   = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).parse(req.query.to);
 
-    const u = await pool.query(`select id from public.users where clerk_user_id=$1 limit 1;`, [clerkId]);
-    const specialistUserId = u.rows?.[0]?.id;
-    if (!specialistUserId) return res.status(404).json({ error: "User not found" });
+    const specialistUserId = await getDbUserId(clerkId);
+    await assertSpecialist(specialistUserId);
 
     const rows = await getScheduleBookings(specialistUserId, from, to);
     const days = groupBookingsByDay(rows);

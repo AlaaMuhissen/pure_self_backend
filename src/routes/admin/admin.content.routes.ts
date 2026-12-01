@@ -20,7 +20,7 @@
  */
 
 import { Router }       from "express";
-import { requireAuth }  from "@clerk/express";
+import { requireSignedIn } from "../../middleware/auth.middleware";
 import { uploadFields } from "../../libs/supabase-storage";
 import {
   listContent,
@@ -34,19 +34,19 @@ import {
 export const adminContentRouter = Router();
 
 // ── List ──────────────────────────────────────────────────────────────────────
-adminContentRouter.get("/content",     requireAuth(), listContent);
+adminContentRouter.get("/content",     requireSignedIn, listContent);
 
 // ── Single item ───────────────────────────────────────────────────────────────
-adminContentRouter.get("/content/:id", requireAuth(), getContent);
+adminContentRouter.get("/content/:id", requireSignedIn, getContent);
 
 // ── Create ────────────────────────────────────────────────────────────────────
-adminContentRouter.post("/content",     requireAuth(), uploadFields, createContent);
+adminContentRouter.post("/content",     requireSignedIn, uploadFields, createContent);
 
 // ── Partial update ────────────────────────────────────────────────────────────
-adminContentRouter.patch("/content/:id", requireAuth(), uploadFields, patchContent);
+adminContentRouter.patch("/content/:id", requireSignedIn, uploadFields, patchContent);
 
 // ── Full replace ──────────────────────────────────────────────────────────────
-adminContentRouter.put("/content/:id",   requireAuth(), uploadFields, putContent);
+adminContentRouter.put("/content/:id",   requireSignedIn, uploadFields, putContent);
 
 // ── Delete ────────────────────────────────────────────────────────────────────
-adminContentRouter.delete("/content/:id", requireAuth(), deleteContent);
+adminContentRouter.delete("/content/:id", requireSignedIn, deleteContent);

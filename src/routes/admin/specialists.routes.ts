@@ -12,7 +12,7 @@
  */
 
 import { Router }      from "express";
-import { requireAuth } from "@clerk/express";
+import { requireSignedIn } from "../../middleware/auth.middleware";
 import {
   createOrUpdateSpecialistHandler,
   listSpecialistsAdminHandler,
@@ -23,8 +23,8 @@ import {
 
 export const adminSpecialistsRouter = Router();
 
-adminSpecialistsRouter.post  ("/",          requireAuth(), createOrUpdateSpecialistHandler);
-adminSpecialistsRouter.get   ("/",          requireAuth(), listSpecialistsAdminHandler);
-adminSpecialistsRouter.get   ("/:userId",   requireAuth(), getSpecialistAdminHandler);
-adminSpecialistsRouter.patch ("/:userId",   requireAuth(), patchSpecialistAdminHandler);
-adminSpecialistsRouter.delete("/:userId",   requireAuth(), deleteSpecialistAdminHandler);
+adminSpecialistsRouter.post  ("/",          requireSignedIn, createOrUpdateSpecialistHandler);
+adminSpecialistsRouter.get   ("/",          requireSignedIn, listSpecialistsAdminHandler);
+adminSpecialistsRouter.get   ("/:userId",   requireSignedIn, getSpecialistAdminHandler);
+adminSpecialistsRouter.patch ("/:userId",   requireSignedIn, patchSpecialistAdminHandler);
+adminSpecialistsRouter.delete("/:userId",   requireSignedIn, deleteSpecialistAdminHandler);

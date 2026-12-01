@@ -42,7 +42,7 @@ export async function getOwnProfileHandler(req: Request, res: Response) {
 
     return res.json({
       ok: true,
-      item: item ?? { user_id: userId, notes: null, default_session_link: null },
+      item: item ?? { user_id: userId, default_session_link: null, specialist_id: null },
     });
   } catch (e: any) {
     const msg = e?.message ?? "Bad request";
@@ -54,7 +54,7 @@ export async function getOwnProfileHandler(req: Request, res: Response) {
 // PATCH /profile
 // ─────────────────────────────────────────────────────────────────────────────
 
-/** Updates (or creates) the patient's own profile (`notes` / `default_session_link`). */
+/** Updates (or creates) the patient's own profile (`default_session_link`). */
 export async function patchOwnProfileHandler(req: Request, res: Response) {
   const client = await pool.connect();
   try {

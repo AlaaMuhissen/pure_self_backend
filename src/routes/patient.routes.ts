@@ -11,7 +11,7 @@
  */
 
 import { Router }      from "express";
-import { requireAuth } from "@clerk/express";
+import { requireSignedIn } from "../middleware/auth.middleware";
 import {
   getOwnProfileHandler,
   patchOwnProfileHandler,
@@ -21,8 +21,8 @@ import {
 
 export const patientRouter = Router();
 
-patientRouter.get  ("/profile", requireAuth(), getOwnProfileHandler);
-patientRouter.patch("/profile", requireAuth(), patchOwnProfileHandler);
+patientRouter.get  ("/profile", requireSignedIn, getOwnProfileHandler);
+patientRouter.patch("/profile", requireSignedIn, patchOwnProfileHandler);
 
-patientRouter.get("/reports",     requireAuth(), listOwnReportsHandler);
-patientRouter.get("/reports/:id", requireAuth(), getOwnReportHandler);
+patientRouter.get("/reports",     requireSignedIn, listOwnReportsHandler);
+patientRouter.get("/reports/:id", requireSignedIn, getOwnReportHandler);

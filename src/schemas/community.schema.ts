@@ -1,0 +1,270 @@
+/**
+ * @file community.schema.ts
+ * @description Zod schemas for community request bodies and query strings.
+ */
+import { z } from "zod";
+
+export const Uuid = z.string().uuid();
+
+const trimmed = (max: number) => z.string().trim().max(max);
+
+export const JoinSchema = z.object({
+  accept_terms: z.literal(true, {
+    errorMap: () => ({ message: "You must accept the community terms" }),
+  }),
+});
+
+export const MemberListQuery = z.object({
+  status: z
+    .enum(["all", "pending", "active", "expiring", "expired", "suspended", "revoked"])
+    .default("all"),
+  q: trimmed(100).default(""),
+  limit: z.coerce.number().int().min(1).max(100).default(50),
+  offset: z.coerce.number().int().min(0).max(100_000).default(0),
+});
+
+export const AddMemberSchema = z.object({
+  email: z.string().trim().email().max(254),
+});
+
+export const RecordPaymentSchema = z
+  .object({
+    amount: z.coerce.number().min(0).max(100_000),
+    currency: z.string().trim().min(2).max(8),
+    method: z.enum(["whatsapp", "cash", "bank_transfer", "other"]).default("whatsapp"),
+    paid_at: z.coerce.date().optional(),
+    reference: trimmed(200).nullish(),
+    notes: trimmed(1000).nullish(),
+    starts_at: z.coerce.date().optional(),
+    ends_at: z.coerce.date().optional(),
+  })
+  .refine((v) => !v.starts_at || !v.ends_at || v.ends_at > v.starts_at, {
+    message: "ends_at must be after starts_at",
+    path: ["ends_at"],
+  });
+
+export const VoidPeriodSchema = z.object({
+  reason: z.string().trim().min(2).max(500),
+  void_payment: z.boolean().default(false),
+});
+
+export const SuspendSchema = z.object({
+  mode: z.enum(["keep_past", "block_all"]),
+  reason: z.string().trim().min(2).max(500),
+});
+
+export const RevokeSchema = z.object({
+  reason: z.string().trim().min(2).max(500),
+});
+
+export const NoteSchema = z.object({
+  body: z.string().trim().min(1).max(4000),
+});
+
+export const SettingsSchema = z
+  .object({
+    price: z.coerce.number().min(0).max(100_000),
+    currency: z
+      .string()
+      .trim()
+      .min(2)
+      .max(8)
+      .transform((s) => s.toUpperCase()),
+    period_days: z.coerce.number().int().min(1).max(366),
+    whatsapp_number: z
+      .string()
+      .trim()
+      .max(32)
+      .regex(/^\+?[\d\s-]*$/, "Use digits only, with an optional leading +")
+      .nullable()
+      .transform((s) => (s ? s : null)),
+    whatsapp_message: trimmed(1000),
+    renew_whatsapp_message: trimmed(1000),
+    expiry_warning_days: z.coerce.number().int().min(0).max(60),
+    max_concurrent_streams: z.coerce.number().int().min(1).max(5),
+    landing_content: z.object({
+      title: trimmed(120).optional(),
+      subtitle: trimmed(400).optional(),
+      benefits: z.array(trimmed(160).min(1)).max(12).optional(),
+    }),
+    terms_text: trimmed(6000),
+  })
+  .partial();
+
+export const AuditQuery = z.object({
+  target_type: z.enum(["member", "settings", "post", "comment", "video", "user"]).optional(),
+  limit: z.coerce.number().int().min(1).max(200).default(100),
+  offset: z.coerce.number().int().min(0).default(0),
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Posts, comments, moderation (Phase 2)
+// ─────────────────────────────────────────────────────────────────────────────
+
+const MediaSchema = z.object({
+  storage_path: z.string().max(200),
+  kind: z.enum(["image", "file"]),
+  file_name: trimmed(200).nullish(),
+  mime_type: trimmed(100).nullish(),
+  size_bytes: z.coerce.number().int().min(0).nullish(),
+});
+
+export const PostSchema = z.object({
+  type: z.enum(["post", "announcement"]).default("post"),
+  title: z.string().trim().min(1).max(200),
+  body: z.string().max(100_000).default(""),
+  status: z.enum(["draft", "scheduled", "published", "archived"]),
+  publish_at: z.coerce.date().nullish(),
+  pinned: z.boolean().default(false),
+  comments_enabled: z.boolean().default(true),
+  notify_on_publish: z.boolean().default(true),
+  media: z.array(MediaSchema).max(12).default([]),
+});
+
+export const AdminPostsQuery = z.object({
+  status: z.enum(["all", "draft", "scheduled", "published", "archived"]).default("all"),
+  type: z.enum(["all", "text", "post", "announcement", "video"]).default("all"),
+  q: trimmed(100).default(""),
+  limit: z.coerce.number().int().min(1).max(100).default(30),
+  offset: z.coerce.number().int().min(0).default(0),
+});
+
+export const FeedQuery = z.object({
+  cursor: z.string().max(200).optional(),
+  limit: z.coerce.number().int().min(1).max(30).default(10),
+  type: z.enum(["all", "post", "announcement", "video"]).default("all"),
+});
+
+export const CommentsQuery = z.object({
+  limit: z.coerce.number().int().min(1).max(50).default(30),
+  offset: z.coerce.number().int().min(0).default(0),
+});
+
+export const CommentSchema = z.object({
+  body: z.string().trim().min(1).max(2000),
+  parent_id: Uuid.nullish(),
+});
+
+export const EditCommentSchema = z.object({
+  body: z.string().trim().min(1).max(2000),
+});
+
+export const ReportSchema = z.object({
+  reason: trimmed(500).nullish(),
+});
+
+export const ModerationQuery = z.object({
+  filter: z.enum(["reported", "hidden", "recent"]).default("reported"),
+  limit: z.coerce.number().int().min(1).max(100).default(50),
+  offset: z.coerce.number().int().min(0).default(0),
+});
+
+export const ModerateSchema = z.object({
+  action: z.enum(["hide", "restore", "delete", "dismiss"]),
+  reason: trimmed(500).nullish(),
+});
+
+export const BanSchema = z.object({
+  user_id: Uuid,
+  reason: z.string().trim().min(2).max(500),
+  until: z.coerce.date().nullish(),
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Videos (Phase 3)
+// ─────────────────────────────────────────────────────────────────────────────
+
+export const VideoPostSchema = z.object({
+  title: z.string().trim().min(1).max(200),
+  body: z.string().max(100_000).default(""),
+  status: z.enum(["draft", "scheduled", "published", "archived"]),
+  publish_at: z.coerce.date().nullish(),
+  pinned: z.boolean().default(false),
+  comments_enabled: z.boolean().default(true),
+  notify_on_publish: z.boolean().default(true),
+  category_id: Uuid.nullable().default(null),
+  cover_path: z.string().max(200).nullable().default(null),
+});
+
+export const AdminVideosQuery = z.object({
+  q: trimmed(100).default(""),
+  category_id: Uuid.optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(30),
+  offset: z.coerce.number().int().min(0).default(0),
+});
+
+export const LibraryQuery = z.object({
+  category_id: Uuid.optional(),
+  q: trimmed(100).default(""),
+  limit: z.coerce.number().int().min(1).max(48).default(24),
+  offset: z.coerce.number().int().min(0).default(0),
+});
+
+export const CategorySchema = z.object({
+  name: z.string().trim().min(1).max(80),
+  position: z.coerce.number().int().min(0).max(1000).default(0),
+});
+
+export const ProgressSchema = z.object({
+  session_id: Uuid,
+  position_seconds: z.coerce
+    .number()
+    .min(0)
+    .max(24 * 3600),
+  duration_seconds: z.coerce
+    .number()
+    .min(0)
+    .max(24 * 3600)
+    .nullish(),
+  ended: z.boolean().default(false),
+});
+
+export const EndPlaybackSchema = z.object({ session_id: Uuid });
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Notifications (Phase 4)
+// ─────────────────────────────────────────────────────────────────────────────
+
+export const NotificationsQuery = z.object({
+  limit: z.coerce.number().int().min(1).max(50).default(20),
+  before: z.coerce.date().optional(),
+});
+
+export const MarkReadSchema = z.union([
+  z.object({ all: z.literal(true) }),
+  z.object({ ids: z.array(Uuid).min(1).max(100) }),
+]);
+
+export const PrefsSchema = z
+  .object({
+    email: z.boolean(),
+    push: z.boolean(),
+    new_posts: z.boolean(),
+    announcements: z.boolean(),
+    replies: z.boolean(),
+    reminders: z.boolean(),
+  })
+  .partial();
+
+export const PushSubscriptionSchema = z.object({
+  endpoint: z
+    .string()
+    .url()
+    .max(1000)
+    .refine((u) => u.startsWith("https://"), "Push endpoint must be https"),
+  keys: z.object({ p256dh: z.string().min(10).max(200), auth: z.string().min(8).max(100) }),
+});
+
+export const PushUnsubscribeSchema = z.object({ endpoint: z.string().url().max(1000) });
+
+export const CustomNotificationSchema = z.object({
+  audience: z.enum(["all", "active", "expiring", "expired", "pending"]),
+  title: z.string().trim().min(2).max(120),
+  body: z.string().trim().max(500).default(""),
+  link: z.string().trim().max(300).nullish(),
+});
+
+export const AnalyticsQuery = z.object({
+  from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "from must be a date (YYYY-MM-DD)"),
+  to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "to must be a date (YYYY-MM-DD)"),
+});

@@ -32,13 +32,17 @@ export async function upsertSpecialist(client: PoolClient, input: CreateSpeciali
      returning *;`,
     [input.user_id, input.available, input.bio ?? null, input.tags ?? [], input.hourly_price ?? 0],
   );
+  await client.query(
+    `update public.users set role = 'specialist' where id = $1 and role = 'user';`,
+    [input.user_id],
+  );
   return rows[0];
 }
 
 /** Lists all specialists joined with basic user info, newest user first. */
 export async function listAllSpecialists() {
   const { rows } = await pool.query(
-    `select s.*, u.name, u.email, u.profile_image
+    `select s.*, u.name, u.email, u.profile_image, u.role
      from public.specialists s
      join public.users u on u.id = s.user_id
      order by u.created_at desc;`,
@@ -49,7 +53,7 @@ export async function listAllSpecialists() {
 /** Fetches one specialist (admin view) by user ID. Returns `null` if not found. */
 export async function getSpecialistByIdAdmin(userId: string) {
   const { rows } = await pool.query(
-    `select s.*, u.name, u.email, u.profile_image
+    `select s.*, u.name, u.email, u.profile_image, u.role
      from public.specialists s
      join public.users u on u.id = s.user_id
      where s.user_id = $1
@@ -85,10 +89,14 @@ export async function patchSpecialistAdmin(
   return rows[0] ?? null;
 }
 
-/** Deletes a specialist row by user ID. Returns `true` if a row was deleted. */
+/** Deletes a specialist row (and resets the role to `user`). Returns `true` if a row was deleted. */
 export async function deleteSpecialistAdmin(client: PoolClient, userId: string): Promise<boolean> {
   const { rowCount } = await client.query(
     `delete from public.specialists where user_id = $1;`,
+    [userId],
+  );
+  await client.query(
+    `update public.users set role = 'user' where id = $1 and role = 'specialist';`,
     [userId],
   );
   return (rowCount ?? 0) > 0;

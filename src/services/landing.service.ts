@@ -100,7 +100,7 @@ export interface QuotePatchResult {
 /**
  * Validates and builds the SET clause + values for a quote update.
  *
- * Validation rules (preserved from original):
+ * Validation rules:
  *   - `quote_text`, if provided, must be a non-empty string ≤ 500 chars.
  *   - `author`, if provided, falls back to "أنا" when empty after trimming.
  */

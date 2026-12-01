@@ -1,54 +1,17 @@
 /**
  * @file specialistSchedule.service.ts
  * @description
- *   Data-access layer for a specialist's session schedule and manual
- *   availability blocks (`specialist_schedule_blocks`).
- *
- * ⚠️ DUPLICATE HELPER NOTE:
- *   `getDbUserId` here is identical to the one in `specialists.service.ts`
- *   (previous split). `assertSpecialist` here is SUBTLY DIFFERENT — this
- *   version only checks that a `specialists` row exists for the user,
- *   while the one in `specialists.service.ts` also requires
- *   `available = true`. Both are kept as-is to preserve each file's
- *   original behavior; if you want a single shared helper, decide which
- *   availability check is correct for schedule management (a specialist
- *   should probably be able to manage their schedule even while marked
- *   unavailable, which is what THIS file's looser check currently allows).
+ *   Data access for a specialist's session schedule and manual availability
+ *   blocks (`specialist_schedule_blocks`). Days are interpreted in APP_TIMEZONE.
  */
 
 import type { PoolClient } from "pg";
 import { pool } from "../db/supabase";
+import { APP_TIMEZONE } from "../config/app";
 import type { z } from "zod";
 import type { CreateBlockSchema as _CreateBlockSchema } from "../schemas/specialistSchedule.schema";
 
 type CreateBlockInput = z.infer<typeof _CreateBlockSchema>;
-
-// ─────────────────────────────────────────────────────────────────────────────
-// User / role resolution
-// ─────────────────────────────────────────────────────────────────────────────
-
-/** Resolves a Clerk user ID to the internal `users.id`. Throws `"UserNotFound"` if absent. */
-export async function getDbUserId(clerkId: string): Promise<string> {
-  const { rows } = await pool.query(
-    `select id from public.users where clerk_user_id = $1 limit 1;`,
-    [clerkId],
-  );
-  if (!rows[0]) throw new Error("UserNotFound");
-  return rows[0].id as string;
-}
-
-/**
- * Throws `"Forbidden"` unless a `specialists` row exists for `userId`.
- * Unlike `specialists.service.ts`'s version, this does NOT require
- * `available = true` — see file header note.
- */
-export async function assertSpecialist(userId: string): Promise<void> {
-  const { rows } = await pool.query(
-    `select user_id from public.specialists where user_id = $1 limit 1;`,
-    [userId],
-  );
-  if (!rows[0]) throw new Error("Forbidden");
-}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Schedule (bookings grouped by day)
@@ -83,22 +46,29 @@ export async function getScheduleBookings(specialistUserId: string, from: string
        group by booking_id
      ) sr on sr.booking_id = b.id
      where b.specialist_id = $1
-       and b.starts_at >= ($2::date)
-       and b.starts_at < (($3::date) + interval '1 day')
+       and b.starts_at >= ($2::date)::timestamp at time zone $4
+       and b.starts_at <  ($3::date + 1)::timestamp at time zone $4
      order by b.starts_at asc;`,
-    [specialistUserId, from, to],
+    [specialistUserId, from, to, APP_TIMEZONE],
   );
   return rows;
 }
 
-/**
- * Groups a flat list of booking rows by calendar day (based on `starts_at`,
- * UTC date portion).
- */
-export function groupBookingsByDay(rows: any[]): Array<{ date: string; sessions: any[] }> {
-  const map = new Map<string, any[]>();
+/** "YYYY-MM-DD" of a timestamp in APP_TIMEZONE. */
+const dayKey = new Intl.DateTimeFormat("en-CA", {
+  timeZone: APP_TIMEZONE,
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+
+/** Groups booking rows by calendar day (in APP_TIMEZONE). */
+export function groupBookingsByDay<T extends { starts_at: string | Date }>(
+  rows: T[],
+): Array<{ date: string; sessions: T[] }> {
+  const map = new Map<string, T[]>();
   for (const r of rows) {
-    const day = new Date(r.starts_at).toISOString().slice(0, 10);
+    const day = dayKey.format(new Date(r.starts_at));
     if (!map.has(day)) map.set(day, []);
     map.get(day)!.push(r);
   }

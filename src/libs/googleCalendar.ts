@@ -1,20 +1,29 @@
+/**
+ * @file googleCalendar.ts
+ * @description
+ *   Google Calendar helpers (service account). Each confirmed booking gets an
+ *   event on GOOGLE_CALENDAR_ID and a Jitsi meeting link. Invitations to the
+ *   patient and specialist are sent by email with an ICS file (see mailer.ts).
+ */
+
 import { google } from "googleapis";
+import { APP_TIMEZONE, GOOGLE_CALENDAR_ID } from "../config/app";
 
 interface CreateEventParams {
-  patientEmail: string;
   patientName: string;
+  specialistName: string;
   startsAt: string;
   endsAt: string;
   bookingId: string;
 }
 
-interface CreateEventResult {
-  googleEventId: string;
+export interface CalendarResult {
+  googleEventId: string | null;
   googleMeetUrl: string | null;
-  calendarProvider: string;
+  calendarProvider: string | null;
 }
 
-export async function getCalendarClient() {
+function getCalendarClient() {
   const credentials = JSON.parse(process.env.GOOGLE_SERVICE_ACCOUNT_JSON || "{}");
   const auth = new google.auth.GoogleAuth({
     credentials,
@@ -25,40 +34,51 @@ export async function getCalendarClient() {
 
 export async function createCalendarEvent({
   patientName,
+  specialistName,
   startsAt,
   endsAt,
   bookingId,
-}: CreateEventParams): Promise<CreateEventResult> {
-  const calendar = await getCalendarClient();
+}: CreateEventParams): Promise<CalendarResult> {
   const meetUrl = `https://meet.jit.si/pureself-${bookingId}`;
-  const event = await calendar.events.insert({
-    calendarId: "Pureself11@gmail.com",
+  const calendar = getCalendarClient();
+
+  // A calendar outage should not block confirming the booking: the email + ICS
+  // invitation still carry the meeting link.
+  let eventId: string | null = null;
+  try {
+    const event = await calendar.events.insert({
+    calendarId: GOOGLE_CALENDAR_ID,
     sendUpdates: "none",
     requestBody: {
       summary: `جلسة مع ${patientName}`,
-      description: `جلسة استشارة مع المختصة`,
-      start: { dateTime: startsAt, timeZone: "Asia/Riyadh" },
-      end: { dateTime: endsAt, timeZone: "Asia/Riyadh" },
+      description: `جلسة استشارة مع المختصة ${specialistName}\n${meetUrl}`,
+      location: meetUrl,
+      start: { dateTime: startsAt, timeZone: APP_TIMEZONE },
+      end: { dateTime: endsAt, timeZone: APP_TIMEZONE },
     },
-  });
+    });
+    eventId = event.data.id ?? null;
+  } catch (err) {
+    console.error("Failed to create calendar event:", err);
+  }
 
   return {
-    googleEventId: event.data.id ?? "",
+    googleEventId: eventId,
     googleMeetUrl: meetUrl,
     calendarProvider: "google",
   };
 }
 
+/** Deletes a calendar event. Never throws: failures are logged. */
 export async function deleteCalendarEvent(googleEventId: string) {
   if (!googleEventId) return;
-  const calendar = await getCalendarClient();
-  await calendar.events
-    .delete({
-      calendarId: "Pureself11@gmail.com",
+  try {
+    await getCalendarClient().events.delete({
+      calendarId: GOOGLE_CALENDAR_ID,
       eventId: googleEventId,
       sendUpdates: "none",
-    })
-    .catch((err) => console.error("Failed to delete calendar event:", err));
+    });
+  } catch (err) {
+    console.error("Failed to delete calendar event:", err);
+  }
 }
-
-module.exports = { createCalendarEvent, deleteCalendarEvent };

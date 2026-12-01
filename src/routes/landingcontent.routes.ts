@@ -16,7 +16,7 @@
  *     PATCH  /landing/why/:id      — admin only
  *     DELETE /landing/why/:id      — admin only
  *
- *  ⚠️ ROUTE ORDER: `/why/reorder` is declared BEFORE `/why/:id` so Express
+ *  Route order: `/why/reorder` is declared BEFORE `/why/:id` so Express
  *     doesn't match "reorder" as a card UUID. Do not reorder these two.
  */
 

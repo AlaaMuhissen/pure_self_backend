@@ -1,5 +1,5 @@
 import type { Request, Response, NextFunction } from "express";
-import { verifyToken } from "@clerk/backend";
+import { getAuth } from "@clerk/express";
 
 import { pool } from "../db/supabase";
 
@@ -11,59 +11,30 @@ export type AuthedRequest = Request & {
   };
 };
 
+/**
+ * Requires a Clerk session AND an existing row in `public.users`.
+ * Attaches `{ clerkUserId, userId, role }` to `req.auth`.
+ */
 export async function clerkAuth(req: AuthedRequest, res: Response, next: NextFunction) {
   try {
-    const authHeader = req.headers.authorization || "";
-    const match = authHeader.match(/^Bearer\s+(.+)$/i);
-
-    if (!match) {
-      return res.status(401).json({ error: "Missing Bearer token" });
-    }
-
-    const token = match[1];
-
-    const secretKey = process.env.CLERK_SECRET_KEY;
-
-    if (!secretKey) {
-      return res.status(500).json({ error: "Missing CLERK_SECRET_KEY" });
-    }
-
-    const payload = await verifyToken(token, { secretKey });
-
-    const clerkUserId = payload?.sub;
-
+    const { userId: clerkUserId } = getAuth(req);
     if (!clerkUserId) {
-      return res.status(401).json({ error: "Invalid token" });
+      return res.status(401).json({ success: false, error: "Unauthorized" });
     }
 
-    // 🔥 get user from DB
-    const result = await pool.query(
-      `
-      SELECT id, role
-      FROM users
-      WHERE clerk_user_id = $1
-      LIMIT 1
-      `,
+    const { rows } = await pool.query<{ id: string; role: string }>(
+      `SELECT id, role FROM public.users WHERE clerk_user_id = $1 LIMIT 1`,
       [clerkUserId],
     );
 
-    const user = result.rows[0];
-
+    const user = rows[0];
     if (!user) {
-      return res.status(404).json({ error: "User not found" });
+      return res.status(404).json({ success: false, error: "User not found" });
     }
 
-    req.auth = {
-      clerkUserId,
-      userId: user.id,
-      role: user.role,
-    };
-
+    req.auth = { clerkUserId, userId: user.id, role: user.role };
     next();
-  } catch (e: any) {
-    return res.status(401).json({
-      error: "Unauthorized",
-      details: e?.message,
-    });
+  } catch (e) {
+    next(e);
   }
 }

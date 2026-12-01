@@ -22,7 +22,7 @@ type PatchPatientProfileInput = z.infer<typeof _PatchPatientProfileSchema>;
  */
 export async function getOwnPatientProfile(userId: string) {
   const { rows } = await pool.query(
-    `select user_id, notes, default_session_link, specialist_id
+    `select user_id, default_session_link, specialist_id
      from public.patient_profiles
      where user_id=$1
      limit 1;`,
@@ -32,8 +32,8 @@ export async function getOwnPatientProfile(userId: string) {
 }
 
 /**
- * Upserts the patient's own profile (`notes` / `default_session_link`).
- * `coalesce` preserves existing values when a field isn't provided.
+ * Upserts the patient's own `default_session_link`. Specialist notes are
+ * never touched here.
  */
 export async function upsertOwnPatientProfile(
   client: PoolClient,
@@ -41,14 +41,13 @@ export async function upsertOwnPatientProfile(
   patch: PatchPatientProfileInput,
 ) {
   const { rows } = await client.query(
-    `insert into public.patient_profiles (user_id, notes, default_session_link)
-     values ($1, $2, $3)
+    `insert into public.patient_profiles (user_id, default_session_link)
+     values ($1, $2)
      on conflict (user_id) do update set
-       notes                 = coalesce($2, patient_profiles.notes),
-       default_session_link  = coalesce($3, patient_profiles.default_session_link),
+       default_session_link  = coalesce($2, patient_profiles.default_session_link),
        updated_at            = now()
-     returning user_id, notes, default_session_link, specialist_id;`,
-    [userId, patch.notes ?? null, patch.default_session_link ?? null],
+     returning user_id, default_session_link, specialist_id;`,
+    [userId, patch.default_session_link ?? null],
   );
   return rows[0];
 }
@@ -57,7 +56,10 @@ export async function upsertOwnPatientProfile(
 // Session reports
 // ─────────────────────────────────────────────────────────────────────────────
 
-/** Lists all session reports for the patient, including specialist display info, newest first. */
+/**
+ * Lists the patient's session reports, newest first. Only recommendations are
+ * shared with the patient; the specialist's clinical summary is not returned.
+ */
 export async function listOwnReports(userId: string) {
   const { rows } = await pool.query(
     `select
@@ -69,7 +71,6 @@ export async function listOwnReports(userId: string) {
        u.profile_image as specialist_image,
        r.booking_id,
        r.report_date,
-       r.summary,
        r.recommendations,
        r.created_at
      from public.session_reports r
@@ -93,7 +94,6 @@ export async function getOwnReportById(reportId: string, userId: string) {
        u.profile_image as specialist_image,
        r.booking_id,
        r.report_date,
-       r.summary,
        r.recommendations,
        r.created_at
      from public.session_reports r

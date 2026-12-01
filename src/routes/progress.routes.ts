@@ -1,22 +1,14 @@
 /**
  * @file progress.routes.ts
- * @description
- *   User content progress / history routes — wiring only.
  *
- *   Mount in your Express app (note the mixed base paths, preserved from
- *   the original router — both `/progress/*` and `/content/*`
- *   prefixes are produced depending on how this router is mounted):
- *     app.use("", progressRouter);
- *
- *   Resulting endpoints:
- *     POST /progress
- *     GET  /content/:contentId/progress
- *     GET  /progress/continue
- *     GET  /content/:contentId/history
+ *   POST /progress                    upsert progress for one item + log a history event
+ *   GET  /progress/continue?limit=    recently touched items ("continue where you left off")
+ *   GET  /progress/:contentId         progress for one item
+ *   GET  /progress/:contentId/history timeline for one item
  */
 
-import { Router }      from "express";
-import { requireAuth } from "@clerk/express";
+import { Router } from "express";
+import { requireSignedIn } from "../middleware/auth.middleware";
 import {
   upsertProgressHandler,
   getProgressHandler,
@@ -26,7 +18,7 @@ import {
 
 export const progressRouter = Router();
 
-progressRouter.post("/progress",                     requireAuth(), upsertProgressHandler);
-progressRouter.get ("/content/:contentId/progress",  requireAuth(), getProgressHandler);
-progressRouter.get ("/continue",                      requireAuth(), getContinueHandler);
-progressRouter.get ("/content/:contentId/history",   requireAuth(), getHistoryHandler);
+progressRouter.post("/", requireSignedIn, upsertProgressHandler);
+progressRouter.get("/continue", requireSignedIn, getContinueHandler);
+progressRouter.get("/:contentId", requireSignedIn, getProgressHandler);
+progressRouter.get("/:contentId/history", requireSignedIn, getHistoryHandler);

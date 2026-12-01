@@ -57,11 +57,13 @@ export async function upsertProgress(
        )
      on conflict (user_id, content_id)
      do update set
-       status                 = excluded.status,
-       progress_percent       = excluded.progress_percent,
+       -- once completed, an item stays completed (re-opening it doesn't undo that)
+       status                 = case when public.user_content_progress.status = 'completed'
+                                     then 'completed' else excluded.status end,
+       progress_percent       = greatest(public.user_content_progress.progress_percent, excluded.progress_percent),
        last_position_seconds  = excluded.last_position_seconds,
        last_reading_location  = excluded.last_reading_location,
-       completed_at           = case when excluded.status='completed' then now() else public.user_content_progress.completed_at end,
+       completed_at           = case when excluded.status='completed' then coalesce(public.user_content_progress.completed_at, now()) else public.user_content_progress.completed_at end,
        updated_at             = now()
      returning *;`,
     [userId, contentId, status, progressPercent, lastPositionSeconds, lastReadingLocation],

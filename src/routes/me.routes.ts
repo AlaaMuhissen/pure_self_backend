@@ -1,35 +1,22 @@
 /**
  * @file me.routes.ts
- * @description
- *   Authenticated user "me" routes — wiring only.
+ * @description The authenticated user's own profile.
  *
- *   Mount in your Express app:
- *     app.use("/me", meRouter);
- *
- *   Resulting endpoints:
- *     GET   /me
- *     PATCH /me
- *     GET   /me/access
- *     GET   /me/stats/subscribers     ⚠️ see note below
- *     GET   /me/stats/today-sessions  ⚠️ see note below
- *
- *  ⚠️ NOTE: the two stats routes are admin-only (they call `assertAdmin`)
- *     but are mounted under `/me/...` because that's how the original
- *     file had them. The route comments in the original said
- *     "GET /admin/stats/...", which doesn't match this mount path.
- *
- *     Left as-is to avoid breaking the frontend, but consider moving these
- *     two routes into your admin router (e.g. `routes/admin/stats.routes.ts`)
- *     so the URL matches the access level. They are kept here, unchanged,
- *     until the frontend is updated to call the new path.
+ *   GET   /me                  → syncs the Clerk user into `users` (creates the row on first sign-in)
+ *   PATCH /me                  → update own name / username / profile image
+ *   GET   /me/access           → own role + subscription status
+ *   GET   /me/content-access   → ids of content individually granted to me
+ *   GET   /me/stats/*          → admin dashboard counters (admin only)
  */
 
-import { Router }      from "express";
-import { clerkAuth }   from "../middleware/clerkAuth.middleware";
+import { Router } from "express";
+import { clerkAuth } from "../middleware/clerkAuth.middleware";
+import { clerkSessionOnly } from "../middleware/auth.middleware";
 import {
   getMeHandler,
   patchMeHandler,
   getMyAccessHandler,
+  getMyContentAccessHandler,
 } from "../controllers/me.controller";
 import {
   getSubscriberStatsHandler,
@@ -38,11 +25,12 @@ import {
 
 export const meRouter = Router();
 
-// ── Profile ───────────────────────────────────────────────────────────────────
-meRouter.get  ("/",       clerkAuth, getMeHandler);
-meRouter.patch("/",       clerkAuth, patchMeHandler);
-meRouter.get  ("/access", clerkAuth, getMyAccessHandler);
+// No DB row required: this is the call that creates it
+meRouter.get("/", clerkSessionOnly, getMeHandler);
 
-// ── Admin stats (see note above) ────────────────────────────────────────────────
-meRouter.get("/stats/subscribers",    clerkAuth, getSubscriberStatsHandler);
+meRouter.patch("/", clerkAuth, patchMeHandler);
+meRouter.get("/access", clerkAuth, getMyAccessHandler);
+meRouter.get("/content-access", clerkAuth, getMyContentAccessHandler);
+
+meRouter.get("/stats/subscribers", clerkAuth, getSubscriberStatsHandler);
 meRouter.get("/stats/today-sessions", clerkAuth, getTodaySessionsStatsHandler);

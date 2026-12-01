@@ -1,63 +1,44 @@
-import { clerkMiddleware, getAuth } from "@clerk/express";
+/**
+ * @file auth.middleware.ts
+ * @description
+ *   Lightweight Clerk guards. `clerkMiddleware()` runs globally in app.ts, so
+ *   every request already has its Clerk session (cookie or Bearer token)
+ *   resolved by the time these run.
+ *
+ *   - requireSignedIn   → 401 JSON when there is no Clerk session
+ *   - optionalClerkAuth → never blocks; sets req.auth.clerkUserId when signed in
+ *   - clerkSessionOnly  → like requireSignedIn, but also sets req.auth.clerkUserId.
+ *                         Used by GET /me, which must work before the user has
+ *                         a row in our own `users` table (first sign-in).
+ *
+ *   `clerkAuth` (clerkAuth.middleware.ts) is the stricter guard that also
+ *   resolves the internal user id and role from the database.
+ */
+
+import { getAuth } from "@clerk/express";
 import type { Request, Response, NextFunction } from "express";
-import type { ApiResponse, AuthenticatedRequest } from "../types";
 
-export const clerkInit = clerkMiddleware({
-  publishableKey: process.env.CLERK_PUBLISHABLE_KEY,
-  secretKey: process.env.CLERK_SECRET_KEY,
-});
+type ClerkOnlyRequest = Request & { auth?: { clerkUserId: string } };
 
-export function requireAuth(req: Request, res: Response, next: NextFunction) {
-  const auth = getAuth(req);
-  if (!auth?.userId) {
-    const body: ApiResponse = {
-      success: false,
-      error: "Unauthorized — valid Clerk session required.",
-    };
-    res.status(401).json(body);
-    return;
-  }
+function unauthorized(res: Response) {
+  return res.status(401).json({ success: false, error: "Unauthorized" });
+}
 
-  (req as AuthenticatedRequest).auth = {
-    userId: auth.userId,
-    sessionId: auth.sessionId ?? "",
-    orgId: auth.orgId ?? undefined,
-    orgRole: auth.orgRole ?? undefined,
-  };
-
+export function requireSignedIn(req: Request, res: Response, next: NextFunction) {
+  const { userId } = getAuth(req);
+  if (!userId) return unauthorized(res);
   next();
 }
 
-export function requireRole(role: string) {
-  return (req: Request, res: Response, next: NextFunction) => {
-    const auth = getAuth(req);
+export function clerkSessionOnly(req: Request, res: Response, next: NextFunction) {
+  const { userId } = getAuth(req);
+  if (!userId) return unauthorized(res);
+  (req as ClerkOnlyRequest).auth = { clerkUserId: userId };
+  next();
+}
 
-    if (!auth?.userId) {
-      const body: ApiResponse = {
-        success: false,
-        error: "Unauthorized — valid Clerk session required.",
-      };
-      res.status(401).json(body);
-      return;
-    }
-
-    const typedReq = req as AuthenticatedRequest;
-    typedReq.auth = {
-      userId: auth.userId,
-      sessionId: auth.sessionId ?? "",
-      orgId: auth.orgId ?? undefined,
-      orgRole: auth.orgRole ?? undefined,
-    };
-
-    if (typedReq.auth.orgRole !== role) {
-      const body: ApiResponse = {
-        success: false,
-        error: `Forbidden — role '${role}' required.`,
-      };
-      res.status(403).json(body);
-      return;
-    }
-
-    next();
-  };
+export function optionalClerkAuth(req: Request, _res: Response, next: NextFunction) {
+  const { userId } = getAuth(req);
+  if (userId) (req as ClerkOnlyRequest).auth = { clerkUserId: userId };
+  next();
 }

@@ -31,6 +31,12 @@ function getClerkUserId(req: Request): string | null {
   return getAuth(req).userId ?? null;
 }
 
+/** Parses a `limit` query param, falling back to `fallback` and capping at `max`. */
+function clampLimit(raw: unknown, fallback: number, max: number): number {
+  const n = Number(raw ?? fallback);
+  return Number.isFinite(n) ? Math.min(Math.max(Math.trunc(n), 1), max) : fallback;
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Handlers
 // ─────────────────────────────────────────────────────────────────────────────
@@ -75,7 +81,7 @@ export async function upsertProgressHandler(req: Request, res: Response) {
 }
 
 /**
- * GET /content/:contentId/progress
+ * GET /progress/:contentId
  * Returns the current user's progress for one content item.
  */
 export async function getProgressHandler(req: Request, res: Response) {
@@ -103,7 +109,7 @@ export async function getContinueHandler(req: Request, res: Response) {
     if (!clerkUserId) return res.status(401).json({ error: "Unauthorized" });
 
     const userId = await getDbUserId(clerkUserId);
-    const limit = Math.min(Number(req.query.limit ?? 20), 50);
+    const limit = clampLimit(req.query.limit, 20, 50);
 
     const items = await getContinueItems(userId, limit);
     return res.json({ ok: true, items });
@@ -113,7 +119,7 @@ export async function getContinueHandler(req: Request, res: Response) {
 }
 
 /**
- * GET /content/:contentId/history?limit=50
+ * GET /progress/:contentId/history?limit=50
  * Returns the timeline of history events for one content item.
  */
 export async function getHistoryHandler(req: Request, res: Response) {
@@ -123,7 +129,7 @@ export async function getHistoryHandler(req: Request, res: Response) {
 
     const contentId = z.string().uuid().parse(req.params.contentId);
     const userId = await getDbUserId(clerkUserId);
-    const limit = Math.min(Number(req.query.limit ?? 50), 200);
+    const limit = clampLimit(req.query.limit, 50, 200);
 
     const events = await getHistoryEvents(userId, contentId, limit);
     return res.json({ ok: true, events });

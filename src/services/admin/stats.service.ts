@@ -5,6 +5,7 @@
  */
 
 import { pool } from "../../db/supabase";
+import { APP_TIMEZONE } from "../../config/app";
 
 /** Returns the total number of users with an active subscription. */
 export async function countActiveSubscribers(): Promise<number> {
@@ -18,7 +19,7 @@ export async function countActiveSubscribers(): Promise<number> {
 
 /**
  * Returns the number of confirmed/completed bookings scheduled for "today",
- * where "today" is calculated in the Asia/Jerusalem timezone.
+ * where "today" is calculated in APP_TIMEZONE.
  */
 export async function countTodaySessions(): Promise<number> {
   const { rows } = await pool.query(
@@ -26,7 +27,8 @@ export async function countTodaySessions(): Promise<number> {
      from public.bookings
      where
        status in ('confirmed', 'completed')
-       and date(starts_at at time zone 'Asia/Jerusalem') = date(now() at time zone 'Asia/Jerusalem');`,
+       and (starts_at at time zone $1)::date = (now() at time zone $1)::date;`,
+    [APP_TIMEZONE],
   );
   return rows[0].total;
 }

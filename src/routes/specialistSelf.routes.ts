@@ -1,20 +1,17 @@
 /**
  * @file specialistSelf.routes.ts
- * @description
- *   `specialistSelfRouter` — wiring only.
+ * @description Used by the specialist "Sessions" page.
  *
- * ⚠️ See `specialistSelf.controller.ts` for a duplicate-route warning vs
- *    `specialists.routes.ts`'s `/bookings` and `/bookings/:id`.
+ *   GET   /sessions/bookings       own bookings with patient name/image
+ *   PATCH /sessions/bookings/:id   status change (same handler as /bookings/:id/status)
  */
 
-import { Router }      from "express";
-import { requireAuth } from "@clerk/express";
-import {
-  getSelfBookingsHandler,
-  patchSelfBookingStatusHandler,
-} from "../controllers/specialistSelf.controller";
+import { Router } from "express";
+import { requireSignedIn } from "../middleware/auth.middleware";
+import { getSelfBookingsHandler } from "../controllers/specialistSelf.controller";
+import { updateBookingStatusHandler } from "../controllers/booking.controller";
 
 export const specialistSelfRouter = Router();
 
-specialistSelfRouter.get  ("/bookings",     requireAuth(), getSelfBookingsHandler);
-specialistSelfRouter.patch("/bookings/:id", requireAuth(), patchSelfBookingStatusHandler);
+specialistSelfRouter.get("/bookings", requireSignedIn, getSelfBookingsHandler);
+specialistSelfRouter.patch("/bookings/:id", requireSignedIn, updateBookingStatusHandler);
