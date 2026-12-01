@@ -13,7 +13,8 @@
     "migrate": "tsx scripts/migrate.ts up",
     "migrate:status": "tsx scripts/migrate.ts status",
     "migrate:down": "tsx scripts/migrate.ts down",
-    "setup:storage": "tsx scripts/setup-storage.ts"
+    "setup:storage": "tsx scripts/setup-storage.ts",
+    "test": "tsx tests/run.ts"
   },
   "dependencies": {
     "@clerk/backend": "^2.33.2",
