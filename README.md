@@ -246,9 +246,10 @@ refuses to continue if an applied file changed.
 | Method and path | Who | Purpose |
 |---|---|---|
 | `GET /community/landing` | anyone | Price, period, landing text, terms |
-| `GET /community/me` | signed in | Membership status, access cutoff, days left, renewal link |
+| `GET /community/me` | signed in | Membership status, access cutoff, days left, renewal link, her video progress (available and completed) |
 | `POST /community/join` | signed in | Join or renewal request (`{ "accept_terms": true }`), returns the WhatsApp link |
 | `GET /admin/community/overview` | admin | Counts by status, revenue this month, pending and expiring lists |
+| `GET /admin/community/analytics` | admin | `?from=YYYY-MM-DD&to=YYYY-MM-DD` (up to two years): members, revenue, renewals, engagement, top posts, video completion. See Analytics below |
 | `GET /admin/community/members` | admin | `?status=&q=&limit=&offset=` |
 | `POST /admin/community/members` | admin | Add a member by account email |
 | `GET /admin/community/members/:id` | admin | Member, periods, payments, notes, history |
@@ -283,6 +284,26 @@ URLs that expire after 10 minutes.
 Access is enforced on the server: a member sees posts published on or
 before her access cutoff (the end of her last paid period, or the
 suspension time when suspended with past content kept).
+
+### Analytics
+
+`GET /admin/community/analytics` computes everything from the community
+tables for a date range in `APP_TIMEZONE`, in day buckets for ranges up to 62
+days and month buckets beyond that.
+
+| Number | Definition |
+|---|---|
+| Paying members at a time | Members with a non-voided period covering that moment |
+| New members | First activation (`joined_at`) inside the range |
+| Revenue | Non-voided payments by `paid_at`, per currency, never converted |
+| Renewal payments | Payments from members who already had an earlier valid payment |
+| Renewal rate | Of the periods that ended in the range (before now), the share whose member has a later period reaching further |
+| Lapsed | Members now `expired` whose access ended in the range |
+| Views, likes, comments, plays | Members only (admins and specialists are left out); hidden comments are not counted |
+| Minutes watched | Seconds actually played: the server adds the forward movement of the position between two reports, capped by the real time between them, so pauses and skipping ahead don't count. Recorded from migration 005 on |
+| Video completion | Members who reached 90%, and the average share watched per viewer |
+
+The test suite checks each number against a direct SQL count.
 
 ### Notifications
 

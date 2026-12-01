@@ -40,6 +40,8 @@ import {
   sendCustom,
 } from "../../services/community/notifications.service";
 import { CustomNotificationSchema } from "../../schemas/community.schema";
+import { getAnalytics } from "../../services/community/analytics.service";
+import { AnalyticsQuery } from "../../schemas/community.schema";
 
 function actor(req: AuthedRequest): Actor {
   const userId = req.auth?.userId;
@@ -49,6 +51,11 @@ function actor(req: AuthedRequest): Actor {
 
 export async function overviewHandler(_req: AuthedRequest, res: Response) {
   res.json({ success: true, data: await getOverview() });
+}
+
+export async function analyticsHandler(req: AuthedRequest, res: Response) {
+  const q = AnalyticsQuery.parse(req.query);
+  res.json({ success: true, data: await getAnalytics(q.from, q.to) });
 }
 
 export async function listMembersHandler(req: AuthedRequest, res: Response) {

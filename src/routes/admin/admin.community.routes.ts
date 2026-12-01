@@ -4,6 +4,7 @@
  *   admin (checked against public.users.role on each request).
  *
  *   GET    /admin/community/overview
+ *   GET    /admin/community/analytics?from=YYYY-MM-DD&to=YYYY-MM-DD
  *   GET    /admin/community/members?status=&q=&limit=&offset=
  *   POST   /admin/community/members                 { email }
  *   GET    /admin/community/members/:id
@@ -60,6 +61,7 @@ import {
   listMembersHandler,
   memberDetailHandler,
   overviewHandler,
+  analyticsHandler,
   reactivateHandler,
   recordPaymentHandler,
   revokeHandler,
@@ -148,6 +150,7 @@ export const adminCommunityRouter = Router();
 adminCommunityRouter.use(communityAdminLimiter, clerkAuth, requireAdmin);
 
 adminCommunityRouter.get("/overview", overviewHandler);
+adminCommunityRouter.get("/analytics", analyticsHandler);
 
 adminCommunityRouter.get("/members", listMembersHandler);
 adminCommunityRouter.post("/members", addMemberHandler);
