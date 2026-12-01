@@ -6,6 +6,7 @@
 
 **REST API for an Arabic mental wellness platform**
 
+[![CI](https://github.com/AlaaMuhissen/pure_self_backend/actions/workflows/ci.yml/badge.svg)](https://github.com/AlaaMuhissen/pure_self_backend/actions/workflows/ci.yml)
 [![Status](https://img.shields.io/badge/status-live-brightgreen?style=flat-square)](https://pure-self.vercel.app/)
 [![Node](https://img.shields.io/badge/Node.js-18+-339933?style=flat-square&logo=node.js&logoColor=white)](https://nodejs.org)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?style=flat-square&logo=typescript)](https://typescriptlang.org)
@@ -218,6 +219,38 @@ npm start          # run the build
 npm run lint       # ESLint
 npm run typecheck  # tsc --noEmit
 ```
+
+### Tests
+
+The tests run against a real Postgres, because most of what they check
+(access rules, concurrent jobs, payments and periods, analytics numbers) lives
+in SQL. Each suite starts from an empty database: the runner drops the schema,
+creates the `users` table from [`tests/setup/baseline.sql`](tests/setup/baseline.sql)
+and applies every migration, so the migrations are tested from scratch too.
+
+```bash
+createdb ana_test
+TEST_DATABASE_URL=postgresql://postgres:postgres@localhost:5432/ana_test npm test
+npm test -- members videos   # only some suites
+```
+
+The suites delete data, so the runner only accepts a local database (or CI)
+and never reads `DATABASE_URL` from `.env`.
+
+| Suite | Checks |
+|---|---|
+| `entitlement` | Who can read which post after joining, lapsing, renewing, suspension and revocation |
+| `members` | Payments and periods, voiding, state changes, the audit log |
+| `regress` | A first payment always activates the member (40 runs, DB clock vs app clock) |
+| `content` | Posts, scheduling, likes, comments, pinning, moderation and bans |
+| `upload` | File type checks by content (magic bytes), size limits |
+| `videos` | Bunny upload signatures, webhook verification, playback sessions, device limits, progress |
+| `staff` / `staffvideo` | Specialists edit only their own posts and videos; admins edit everything |
+| `notify` | Delivery queue, preferences, retries and give-up, reminders sent once, concurrent runs |
+| `analytics` | Every analytics number against an independent SQL count, watch-time rules |
+
+[GitHub Actions](.github/workflows/ci.yml) runs lint, type check, build and
+all suites on every pull request.
 
 ---
 
