@@ -130,6 +130,62 @@ export async function listComments(
   };
 }
 
+/**
+ * The first comments of each post for the feed, the way they read on the post
+ * page: pinned first, then oldest first, each followed by its replies, cut
+ * at `perPost` comments. Only visible comments; the caller passes only posts
+ * the member can read.
+ */
+export async function previewComments(
+  access: CommunityAccess,
+  postIds: string[],
+  perPost = 3,
+): Promise<Map<string, ReturnType<typeof shape>[]>> {
+  const out = new Map<string, ReturnType<typeof shape>[]>();
+  if (postIds.length === 0) return out;
+
+  const { rows: top } = await pool.query<CommentRow>(
+    `SELECT * FROM (
+       ${COMMENT_SELECT}
+        WHERE c.post_id = ANY($1::uuid[]) AND c.parent_id IS NULL AND c.status = 'visible'
+     ) t
+     WHERE t.id IN (
+       SELECT id FROM (
+         SELECT c.id, row_number() OVER (
+                  PARTITION BY c.post_id
+                  ORDER BY (c.pinned_at IS NOT NULL) DESC, c.created_at ASC) AS n
+           FROM public.community_comments c
+          WHERE c.post_id = ANY($1::uuid[]) AND c.parent_id IS NULL AND c.status = 'visible'
+       ) r WHERE r.n <= $3)
+     ORDER BY t.post_id, (t.pinned_at IS NOT NULL) DESC, t.created_at ASC`,
+    [postIds, access.userId, perPost],
+  );
+  const topIds = top.map((t) => t.id);
+  const { rows: replies } = topIds.length
+    ? await pool.query<CommentRow>(
+        `${COMMENT_SELECT}
+          WHERE c.parent_id = ANY($1::uuid[]) AND c.status = 'visible'
+          ORDER BY c.created_at ASC`,
+        [topIds, access.userId],
+      )
+    : { rows: [] as CommentRow[] };
+
+  const repliesOf = new Map<string, CommentRow[]>();
+  for (const r of replies) {
+    const list = repliesOf.get(r.parent_id!) ?? [];
+    list.push(r);
+    repliesOf.set(r.parent_id!, list);
+  }
+  for (const t of top) {
+    const list = out.get(t.post_id) ?? [];
+    for (const c of [t, ...(repliesOf.get(t.id) ?? [])]) {
+      if (list.length < perPost) list.push(shape(c, access));
+    }
+    out.set(t.post_id, list);
+  }
+  return out;
+}
+
 async function getComment(id: string, viewer: CommunityAccess) {
   const { rows } = await pool.query<CommentRow>(`${COMMENT_SELECT} WHERE c.id = $1`, [
     id,

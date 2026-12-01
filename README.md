@@ -245,6 +245,7 @@ and never reads `DATABASE_URL` from `.env`.
 | `content` | Posts, scheduling, likes, comments, pinning, moderation and bans |
 | `upload` | File type checks by content (magic bytes), size limits |
 | `videos` | Bunny upload signatures, webhook verification, playback sessions, device limits, progress |
+| `preview` | The comments shown under each post in the feed: order, limit, replies, likes, hidden comments, locked posts |
 | `staff` / `staffvideo` | Specialists edit only their own posts and videos; admins edit everything |
 | `notify` | Delivery queue, preferences, retries and give-up, reminders sent once, concurrent runs |
 | `analytics` | Every analytics number against an independent SQL count, watch-time rules |
@@ -294,7 +295,7 @@ refuses to continue if an applied file changed.
 | `POST /admin/community/members/:id/notes` | admin | Private note |
 | `GET`, `PUT /admin/community/settings` | admin | Price, WhatsApp, texts, limits |
 | `GET /admin/community/audit-log` | admin | Every admin change |
-| `GET /community/feed` | member | `?cursor=&limit=&type=`. Pinned first, then newest. Locked posts return title and date only |
+| `GET /community/feed` | member | `?cursor=&limit=&type=`. Pinned first, then newest. Locked posts return title and date only. Readable posts carry `preview_comments`: up to 3 visible comments in thread order (pinned first, replies under their comment) with like counts |
 | `GET /community/posts/:id` | member | One post with signed media URLs; records the view |
 | `POST`, `DELETE /community/posts/:id/like` | active member | Like or unlike |
 | `GET`, `POST /community/posts/:id/comments` | member / active member | Threads (one level of replies) and new comments |
