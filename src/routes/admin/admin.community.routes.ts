@@ -44,6 +44,11 @@
  *   POST   /admin/community/videos/:id/upload       new upload credentials (retry)
  *   POST   /admin/community/videos/:id/sync         re-read status from Bunny
  *   GET    /admin/community/video-categories        POST same, PUT/DELETE /:id
+ *   GET    /admin/community/events?when=upcoming|past|all   (admin and specialist)
+ *   POST   /admin/community/events                  { title, description, starts_at, ends_at, meeting_url, host_name?, notify }
+ *   PUT    /admin/community/events/:id              same body
+ *   POST   /admin/community/events/:id/cancel
+ *   DELETE /admin/community/events/:id              only if members were not told, or it is over
  *   GET    /admin/community/sharing                 accounts that look shared
  *   GET    /admin/community/members/:id/playback    last plays of one member
  *   POST   /admin/community/notifications           { audience, title, body, link? }
@@ -53,6 +58,13 @@ import { Router } from "express";
 import type { NextFunction, Response } from "express";
 import { clerkAuth, type AuthedRequest } from "../../middleware/clerkAuth.middleware";
 import { communityAdminLimiter } from "../../middleware/rateLimit.middleware";
+import {
+  adminListEventsHandler,
+  cancelEventHandler,
+  createEventHandler,
+  deleteEventHandler,
+  updateEventHandler,
+} from "../../controllers/communityEvents.controller";
 import {
   addMemberHandler,
   addNoteHandler,
@@ -144,6 +156,11 @@ staffCommunityRouter.delete("/videos/:id", ...staff, deleteVideoHandler);
 staffCommunityRouter.post("/videos/:id/upload", ...staff, retryUploadHandler);
 staffCommunityRouter.post("/videos/:id/sync", ...staff, syncVideoHandler);
 staffCommunityRouter.get("/video-categories", ...staff, listCategoriesHandler);
+staffCommunityRouter.get("/events", ...staff, adminListEventsHandler);
+staffCommunityRouter.post("/events", ...staff, createEventHandler);
+staffCommunityRouter.put("/events/:id", ...staff, updateEventHandler);
+staffCommunityRouter.post("/events/:id/cancel", ...staff, cancelEventHandler);
+staffCommunityRouter.delete("/events/:id", ...staff, deleteEventHandler);
 
 export const adminCommunityRouter = Router();
 

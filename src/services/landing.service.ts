@@ -79,7 +79,7 @@ export async function getOrCreateQuote(): Promise<QuoteRow> {
 
   const inserted = await pool.query<QuoteRow>(
     `INSERT INTO landing_quote (id, quote_text, author)
-     VALUES (1, '', 'أنا')
+     VALUES (1, '', 'Lubna Space')
      RETURNING *`,
   );
   return inserted.rows[0];
@@ -102,7 +102,7 @@ export interface QuotePatchResult {
  *
  * Validation rules:
  *   - `quote_text`, if provided, must be a non-empty string ≤ 500 chars.
- *   - `author`, if provided, falls back to "أنا" when empty after trimming.
+ *   - `author`, if provided, falls back to "Lubna Space" when empty after trimming.
  */
 export function buildQuotePatch(body: UpdateQuoteInput): QuotePatchResult {
   const updates: string[] = [];
@@ -122,7 +122,7 @@ export function buildQuotePatch(body: UpdateQuoteInput): QuotePatchResult {
 
   if (body.author !== undefined) {
     updates.push(`author = $${idx++}`);
-    values.push(body.author.trim() || "أنا");
+    values.push(body.author.trim() || "Lubna Space");
   }
 
   return { updates, values };

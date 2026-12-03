@@ -14,6 +14,8 @@
  *   - your membership is activated
  *   - your membership ends within the warning days, or has ended
  *   - a message the admin sends to a group of members
+ *   - a calendar event is added, changed, cancelled, or starts within a day
+ *     (see events.service; their emails carry a calendar invite)
  */
 import { pool } from "../../db/supabase";
 import { badRequest } from "../../libs/httpError";
@@ -29,6 +31,7 @@ import {
   sendPushToUser,
   siteLink,
 } from "./channels.service";
+import { EVENT_KINDS, eventEmailExtras } from "./eventEmail";
 import type { Actor } from "./members.service";
 
 export type NotificationKind =
@@ -40,7 +43,11 @@ export type NotificationKind =
   | "membership_activated"
   | "expiring_soon"
   | "expired"
-  | "custom";
+  | "custom"
+  | "event_new"
+  | "event_updated"
+  | "event_cancelled"
+  | "event_reminder";
 
 /** Which preference toggle governs a kind. null = always on (account messages). */
 const PREF_FOR: Record<
@@ -56,6 +63,10 @@ const PREF_FOR: Record<
   expiring_soon: "reminders",
   expired: "reminders",
   custom: "announcements",
+  event_new: "announcements",
+  event_updated: "announcements",
+  event_cancelled: "announcements",
+  event_reminder: "reminders",
 };
 
 export type NotifyInput = {
@@ -222,7 +233,7 @@ export async function notifyReply(commentId: string): Promise<void> {
   await notify([r.parent_author], {
     kind: staff ? "admin_reply" : "comment_reply",
     title: staff
-      ? `${r.replier_name ?? "فريق أنا"} ردّت على تعليقكِ`
+      ? `${r.replier_name ?? "الفريق"} ردّت على تعليقكِ`
       : `${r.replier_name ?? "عضوة"} ردّت على تعليقكِ`,
     body: r.body.slice(0, 140),
     link: `${r.video_id ? `/community/videos/${r.video_id}` : `/community/posts/${r.post_id}`}#comments`,
@@ -238,7 +249,7 @@ export async function notifyActivated(memberId: string): Promise<void> {
   if (!rows[0]) return;
   await notify([rows[0].user_id], {
     kind: "membership_activated",
-    title: "تم تفعيل عضويتكِ في مجتمع أنا",
+    title: "تم تفعيل عضويتكِ في المجتمع",
     body: "أهلًا بكِ! كل المحتوى متاح لكِ الآن.",
     link: "/community",
     forcePush: true,
@@ -291,7 +302,7 @@ export async function sendExpiryReminders(): Promise<number> {
   for (const r of ended) {
     total += await notify([r.user_id], {
       kind: "expired",
-      title: "انتهى اشتراككِ في مجتمع أنا",
+      title: "انتهى اشتراككِ في المجتمع",
       body: "ما زال بإمكانكِ مشاهدة ما نُشر أثناء اشتراككِ. جدّدي لفتح المحتوى الجديد.",
       link: "/community",
     });
@@ -367,6 +378,7 @@ export async function processDeliveries(batch = 50) {
     link: string | null;
     kind: string;
     read_at: Date | null;
+    data: { event_id?: string } | null;
   }>(
     `WITH due AS (
        SELECT d.id FROM public.community_deliveries d
@@ -378,7 +390,7 @@ export async function processDeliveries(batch = 50) {
         SET attempts = d.attempts + 1, next_attempt_at = now() + interval '10 minutes'
        FROM due, public.community_notifications n, public.users u
       WHERE d.id = due.id AND n.id = d.notification_id AND u.id = n.user_id
-     RETURNING d.id, d.channel, d.attempts, n.user_id, u.email, u.name, n.title, n.body, n.link, n.kind, n.read_at`,
+     RETURNING d.id, d.channel, d.attempts, n.user_id, u.email, u.name, n.title, n.body, n.link, n.kind, n.read_at, n.data`,
     [batch],
   );
 
@@ -388,13 +400,19 @@ export async function processDeliveries(batch = 50) {
     try {
       if (d.channel === "email") {
         if (!d.email) throw new Error("No email address");
+        // Event emails also carry the join button and a calendar invite
+        const extras =
+          EVENT_KINDS.includes(d.kind) && d.data?.event_id
+            ? await eventEmailExtras(d.data.event_id, d.email)
+            : null;
         const { html, text } = renderEmail({
           title: d.title,
           body: d.body,
           link: d.link,
           name: d.name,
+          action: extras?.action ?? null,
         });
-        await sendEmail(d.email, d.title, html, text);
+        await sendEmail(d.email, d.title, html, text, extras?.attachments);
       } else {
         // Already seen in the app: no need to buzz the phone
         if (d.read_at) {

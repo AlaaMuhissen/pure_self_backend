@@ -12,6 +12,7 @@ import { withTransaction } from "../../db/transaction";
 import { PLAYBACK_SESSION_TIMEOUT_SECONDS, videoConfigured } from "../../config/community";
 import { syncPendingVideos } from "./videos.service";
 import { announceNewPosts, processDeliveries, sendExpiryReminders } from "./notifications.service";
+import { announcePendingEvents, sendEventReminders } from "./events.service";
 
 const JOB_LOCK_KEY = 834_221_908;
 
@@ -40,7 +41,10 @@ export async function runCommunityJobs(): Promise<CommunityJobResult> {
   const reminded = await sendExpiryReminders().catch(
     (e) => (console.error("[jobs] reminders", e), 0),
   );
-  result.notificationsCreated = announced + reminded;
+  const events =
+    (await announcePendingEvents().catch((e) => (console.error("[jobs] events", e), 0))) +
+    (await sendEventReminders().catch((e) => (console.error("[jobs] event reminders", e), 0)));
+  result.notificationsCreated = announced + reminded + events;
   const delivery = await processDeliveries().catch(
     (e) => (console.error("[jobs] deliveries", e), { sent: 0, failed: 0 }),
   );

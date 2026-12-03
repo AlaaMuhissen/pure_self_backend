@@ -54,7 +54,7 @@ function generateICS({
   return [
     'BEGIN:VCALENDAR',
     'VERSION:2.0',
-    'PRODID:-//PureSelf//AR',
+    'PRODID:-//Lubna Space//AR',
     'METHOD:REQUEST',
     'BEGIN:VEVENT',
     `UID:${eventId}@pureself`,
@@ -64,7 +64,7 @@ function generateICS({
     `SUMMARY:${icsText(summary)}`,
     `DESCRIPTION:${icsText(descLine)}`,
     locationLine,
-    `ORGANIZER;CN=PureSelf:mailto:${organizerEmail}`,
+    `ORGANIZER;CN=Lubna Space:mailto:${organizerEmail}`,
     attendeeLine,
     'STATUS:CONFIRMED',
     'SEQUENCE:0',
@@ -131,7 +131,7 @@ export async function sendBookingConfirmation({
     });
 
    await transporter.sendMail({
-        from:    `"PureSelf" <${process.env.MAIL_USER}>`,
+        from:    `"Lubna Space" <${process.env.MAIL_USER}>`,
         to:      patientEmail,
         subject: `تأكيد جلستك مع المختصة ${specialistName ?? ''}`.trim(),
         html: `
@@ -149,7 +149,7 @@ export async function sendBookingConfirmation({
             </div>
 
             <p style="color: #7b4a2d;">نتطلع لرؤيتك!</p>
-            <p style="font-size: 12px; color: #a07060; margin-top: 24px;">PureSelf</p>
+            <p style="font-size: 12px; color: #a07060; margin-top: 24px;">Lubna Space</p>
             </div>
         `,
         icalEvent: {
@@ -172,7 +172,7 @@ export async function sendBookingConfirmation({
   });
 
   await transporter.sendMail({
-    from:    `"PureSelf" <${process.env.MAIL_USER}>`,
+    from:    `"Lubna Space" <${process.env.MAIL_USER}>`,
     to:      specialistEmail || process.env.MAIL_USER!,
     subject: `جلسة مؤكدة مع ${patientName}`,
     text:    `تم تأكيد جلسة مع ${patientName}.\n\nالتاريخ : ${startDate}\nالوقت: ${startTime} - ${endTime}${meetLine}`,
@@ -186,13 +186,30 @@ export async function sendBookingConfirmation({
  * Generic HTML email through the existing Gmail transporter. Used as the
  * fallback for community notifications when no sending service is set.
  */
-export async function sendHtmlEmail(opts: { to: string; subject: string; html: string; text: string }) {
+export async function sendHtmlEmail(opts: {
+  to: string;
+  subject: string;
+  html: string;
+  text: string;
+  attachments?: { filename: string; content: string; contentType: string }[];
+}) {
   if (!process.env.MAIL_USER || !process.env.MAIL_PASS) throw new Error("Email is not configured");
+  // A calendar invite is also sent as the email's calendar part, which is
+  // what makes Gmail and Outlook show "add to calendar"
+  const invite = opts.attachments?.find((a) => a.contentType.startsWith("text/calendar"));
   await transporter.sendMail({
-    from: `"PureSelf" <${process.env.MAIL_USER}>`,
+    from: `"Lubna Space" <${process.env.MAIL_USER}>`,
     to: opts.to,
     subject: opts.subject,
     html: opts.html,
     text: opts.text,
+    ...(invite
+      ? { icalEvent: { method: /method=(\w+)/i.exec(invite.contentType)?.[1] ?? "REQUEST", content: invite.content } }
+      : {}),
+    attachments: opts.attachments?.filter((a) => a !== invite).map((a) => ({
+      filename: a.filename,
+      content: a.content,
+      contentType: a.contentType,
+    })),
   });
 }

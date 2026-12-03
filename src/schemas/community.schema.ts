@@ -268,3 +268,48 @@ export const AnalyticsQuery = z.object({
   from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "from must be a date (YYYY-MM-DD)"),
   to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "to must be a date (YYYY-MM-DD)"),
 });
+
+// ── Calendar events ──────────────────────────────────────────────
+
+/** Meeting links must be https; anything else (http, javascript:) is refused. */
+const MeetingUrl = z
+  .string()
+  .trim()
+  .max(500)
+  .url()
+  .refine((u) => u.startsWith("https://"), {
+    message: "The meeting link must start with https://",
+  });
+
+export const EventSchema = z
+  .object({
+    title: z.string().trim().min(1).max(200),
+    description: z.string().trim().max(4000).default(""),
+    starts_at: z.coerce.date(),
+    ends_at: z.coerce.date(),
+    meeting_url: MeetingUrl,
+    host_name: trimmed(120).nullish(),
+    /** Tell members by email about this change (create and edit). Default yes. */
+    notify: z.boolean().default(true),
+  })
+  .refine((e) => e.ends_at > e.starts_at, {
+    message: "The event must end after it starts",
+    path: ["ends_at"],
+  })
+  .refine((e) => e.ends_at.getTime() - e.starts_at.getTime() <= 12 * 3600_000, {
+    message: "An event can last at most 12 hours",
+    path: ["ends_at"],
+  });
+
+export const EventsQuery = z.object({
+  /** Start of the range (inclusive). Default: the start of the current month. */
+  from: z.coerce.date().optional(),
+  /** End of the range (exclusive). Default: from + 62 days. */
+  to: z.coerce.date().optional(),
+});
+
+export const AdminEventsQuery = z.object({
+  when: z.enum(["upcoming", "past", "all"]).default("upcoming"),
+  limit: z.coerce.number().int().min(1).max(100).default(50),
+  offset: z.coerce.number().int().min(0).default(0),
+});
