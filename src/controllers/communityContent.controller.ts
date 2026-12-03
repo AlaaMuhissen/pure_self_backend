@@ -19,6 +19,7 @@ import { inBackground } from "../services/community/background";
 import { notifyReply } from "../services/community/notifications.service";
 import { getFeed, getMemberPost, setPostLike } from "../services/community/posts.service";
 import {
+  previewComments,
   createComment,
   deleteOwnComment,
   editComment,
@@ -36,7 +37,19 @@ async function access(req: AuthedRequest) {
 
 export async function feedHandler(req: AuthedRequest, res: Response) {
   const q = FeedQuery.parse(req.query);
-  res.json({ success: true, data: await getFeed(await access(req), q) });
+  const acc = await access(req);
+  const feed = await getFeed(acc, q);
+  // The first comments of every readable post, shown under it in the feed
+  const readable = [...feed.pinned, ...feed.items].filter((p) => !p.locked).map((p) => p.id);
+  const previews = await previewComments(acc, readable);
+  const withPreview = <T extends { id: string; locked: boolean }>(p: T) => ({
+    ...p,
+    preview_comments: p.locked ? [] : (previews.get(p.id) ?? []),
+  });
+  res.json({
+    success: true,
+    data: { ...feed, pinned: feed.pinned.map(withPreview), items: feed.items.map(withPreview) },
+  });
 }
 
 export async function postHandler(req: AuthedRequest, res: Response) {
