@@ -28,6 +28,9 @@
  *   POST   /community/videos/:id/play       -> session, signed player URL, watermark, resume point
  *   PUT    /community/videos/:id/progress   { session_id, position_seconds, duration_seconds?, ended }
  *   POST   /community/videos/:id/stop       { session_id }
+ *   GET    /community/events?from=&to=      calendar (active members and staff)
+ *   GET    /community/events/upcoming       next 3 events
+ *   GET    /community/events/:id
  */
 import { Router } from "express";
 import { clerkAuth } from "../middleware/clerkAuth.middleware";
@@ -67,6 +70,11 @@ import {
   videoHandler,
 } from "../controllers/communityVideo.controller";
 import { joinHandler, landingHandler, meHandler } from "../controllers/community.controller";
+import {
+  getEventHandler,
+  listEventsHandler,
+  upcomingEventsHandler,
+} from "../controllers/communityEvents.controller";
 
 export const communityRouter = Router();
 
@@ -107,3 +115,7 @@ communityRouter.put("/notification-prefs", ...write, savePrefsHandler);
 communityRouter.get("/push/key", communityReadLimiter, pushKeyHandler);
 communityRouter.post("/push-subscriptions", ...write, subscribeHandler);
 communityRouter.delete("/push-subscriptions", ...write, unsubscribeHandler);
+
+communityRouter.get("/events", ...read, listEventsHandler);
+communityRouter.get("/events/upcoming", ...read, upcomingEventsHandler);
+communityRouter.get("/events/:id", ...read, getEventHandler);

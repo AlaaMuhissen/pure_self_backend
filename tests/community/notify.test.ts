@@ -85,7 +85,7 @@ const pushes: any[] = []; const gone = new Set<string>();
   const d1 = await N.processDeliveries(100);
   assert.ok(d1.sent > 0 && d1.failed === 0);
   assert.ok(emails.every((m: any) => m.from === "مجتمع أنا <c@ana.test>" && m.html.includes('dir="rtl"')));
-  assert.ok(emails.some((m: any) => m.to[0] === "a@x.com" && m.subject === "تم تفعيل عضويتكِ في مجتمع أنا"));
+  assert.ok(emails.some((m: any) => m.to[0] === "a@x.com" && m.subject === "تم تفعيل عضويتكِ في المجتمع"));
   assert.ok(pushes.some((x: any) => x.endpoint === "https://push.example/b1" && x.title === "إعلان جديد" && x.url.startsWith("https://ana.test/community/posts/")));
   assert.equal(pushes.filter((x: any) => x.title === "منشور جديد في المجتمع" && x.endpoint.includes("/b1")).length, 1, "first post pushed before b turned push off");
   assert.equal((await pool.query("select count(*)::int n from community_push_subscriptions where endpoint like '%b2-old'")).rows[0].n, 0, "gone device deleted");

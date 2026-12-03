@@ -54,7 +54,7 @@ export function videoConfigured(): boolean {
 /** Resend API key. Without it, email falls back to the Gmail mailer. */
 export const RESEND_API_KEY = process.env.RESEND_API_KEY || "";
 
-/** Sender for community emails, e.g. "مجتمع أنا <community@yourdomain.com>". */
+/** Sender for community emails, e.g. "Lubna Space <community@yourdomain.com>". */
 export const EMAIL_FROM = process.env.EMAIL_FROM || "";
 
 /** Web Push keys (npx web-push generate-vapid-keys). */

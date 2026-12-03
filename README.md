@@ -1,8 +1,8 @@
 <div align="center">
 
-<img src="https://raw.githubusercontent.com/AlaaMuhissen/pure_self/main/public/ana_logo_2.jpeg" alt="ANA Logo" width="180" />
+<img src="https://raw.githubusercontent.com/AlaaMuhissen/pure_self/main/public/ana_logo_2.jpeg" alt="Lubna Space logo" width="180" />
 
-# أنا · ANA Backend API
+# Lubna Space · Backend API
 
 **REST API for an Arabic mental wellness platform**
 
@@ -22,7 +22,7 @@
 
 ## Overview
 
-The API behind **ANA**, a platform that connects Arabic-speaking women with mental health specialists and a self-development content library.
+The API behind **Lubna Space**, a platform that connects Arabic-speaking women with mental health specialists and a self-development content library.
 
 It handles authentication, content access control, reviews, booking with availability checks, specialist schedules and session reports, and admin operations. Data lives in PostgreSQL (Supabase); users authenticate with Clerk.
 
@@ -150,7 +150,7 @@ No path prefix: routes are mounted at the root (for example `GET /content`).
 
 ### Prerequisites
 - Node.js 18+
-- A Supabase project with the ANA schema
+- A Supabase project with the platform schema
 - A Clerk application
 - A Google Cloud service account with Calendar access (optional: bookings still confirm without it)
 
@@ -204,7 +204,7 @@ BUNNY_STREAM_WEBHOOK_SECRET=...   # library > API > read-only API key (signs web
 
 # Notifications
 RESEND_API_KEY=...                # optional; without it email goes through the Gmail mailer
-EMAIL_FROM="مجتمع أنا <community@your-domain>"   # a verified Resend domain
+EMAIL_FROM="Lubna Space <community@your-domain>"   # a verified Resend domain
 VAPID_PUBLIC_KEY=...              # npx web-push generate-vapid-keys
 VAPID_PRIVATE_KEY=...
 VAPID_SUBJECT=mailto:you@your-domain
@@ -248,6 +248,7 @@ and never reads `DATABASE_URL` from `.env`.
 | `preview` | The comments shown under each post in the feed: order, limit, replies, likes, hidden comments, locked posts |
 | `staff` / `staffvideo` | Specialists edit only their own posts and videos; admins edit everything |
 | `notify` | Delivery queue, preferences, retries and give-up, reminders sent once, concurrent runs |
+| `events` | Calendar: who sees events, who can change them, notices sent once, emails with the join link and calendar invite (new, moved, cancelled), the 24 h reminder |
 | `analytics` | Every analytics number against an independent SQL count, watch-time rules |
 
 [GitHub Actions](.github/workflows/ci.yml) runs lint, type check, build and
@@ -353,6 +354,8 @@ marked failed).
 | Membership activated | The member | always |
 | Ends within the warning days / has ended | The member, once per period | "reminders" toggle |
 | Admin message to a group | all, active, expiring, expired or pending | "announcements" toggle |
+| Calendar event added, moved or cancelled | Active members and staff, not who made the change | "announcements" toggle |
+| Calendar event starts within 24 h | Active members and staff, once | "reminders" toggle |
 
 Announcements, activation and admin messages are pushed even when a member
 turned push off for regular posts. Posts published more than 48 h ago are
@@ -426,9 +429,37 @@ processing in case a webhook is missed.
 npm run setup:storage    # creates the private community bucket (safe to re-run)
 ```
 
+### Calendar
+
+Live sessions (Zoom, Google Meet or any https meeting link) that admins and
+specialists add. Active members and staff see them; other members get
+`locked: true` and no events. Specialists change only the events they added.
+
+Every event email carries a "join" button with the meeting link and a
+calendar invite (`.ics`, same UID for the event, SEQUENCE raised on each
+change) so a moved event updates in the member's calendar and a cancelled one
+is removed. A change members must hear about (title, time or link) leaves a
+`pending_notice` on the event; it is sent right after the request and, if
+that fails, by the next scheduler run, exactly once. An event members were
+told about cannot be deleted while it is upcoming: it is cancelled instead.
+
+| Method and path | Who | Purpose |
+|---|---|---|
+| `GET /community/events` | active member, staff | `?from=&to=` events overlapping the range (default: this month and the next) |
+| `GET /community/events/upcoming` | active member, staff | The next 3 |
+| `GET /community/events/:id` | active member, staff | One event |
+| `GET /admin/community/events` | admin, specialist | `?when=upcoming|past|all&limit=&offset=` |
+| `POST /admin/community/events` | admin, specialist | `{ title, description, starts_at, ends_at, meeting_url, host_name?, notify }` |
+| `PUT /admin/community/events/:id` | author or admin | Same body. Members are told only when title, time or link change |
+| `POST /admin/community/events/:id/cancel` | author or admin | Cancels and tells members who were told about it |
+| `DELETE /admin/community/events/:id` | author or admin | Only when members were not told, or it is cancelled or over |
+
+Sending: with the Gmail fallback, Google limits an account to about 500
+emails a day. For more members set `RESEND_API_KEY` and `EMAIL_FROM`.
+
 ### Scheduler
 
-Scheduled posts, membership expiry and playback session cleanup run when
+Scheduled posts, membership expiry, event notices and reminders, and playback session cleanup run when
 `POST /internal/cron/community` is called with
 `Authorization: Bearer $CRON_SECRET`. Set up an external cron (for example
 [cron-job.org](https://cron-job.org)) to call it every 5 minutes. Every step is
@@ -456,4 +487,4 @@ Files are stored in the `content-files` Supabase Storage bucket.
 
 ## License
 
-Private, all rights reserved © 2025 ANA
+Private, all rights reserved © 2025 Lubna Space
