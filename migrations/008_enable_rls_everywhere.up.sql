@@ -9,22 +9,23 @@
 -- leaked anon key reads no user data.
 --
 -- The backend is not affected: it connects as the role that owns these
--- tables (or one with BYPASSRLS), and the owner is not subject to RLS unless
--- FORCE is set, which this migration does not do. A table this role could
--- not read afterwards is skipped with a notice instead of being locked.
+-- tables, and the owner is not subject to RLS unless FORCE is set, which
+-- this migration does not do. Only the owner (or a superuser) may change a
+-- table's RLS, so a table owned by another role is skipped with a notice
+-- instead of failing the whole migration.
 DO $$
 DECLARE
   r record;
-  can_bypass boolean;
+  is_super boolean;
 BEGIN
-  SELECT rolbypassrls OR rolsuper INTO can_bypass FROM pg_roles WHERE rolname = current_user;
+  SELECT rolsuper INTO is_super FROM pg_roles WHERE rolname = current_user;
   FOR r IN
     SELECT c.relname, pg_get_userbyid(c.relowner) AS owner
       FROM pg_class c
       JOIN pg_namespace n ON n.oid = c.relnamespace
      WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p') AND NOT c.relrowsecurity
   LOOP
-    IF can_bypass OR pg_has_role(current_user, r.owner, 'MEMBER') THEN
+    IF is_super OR pg_has_role(current_user, r.owner, 'MEMBER') THEN
       EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY', r.relname);
     ELSE
       RAISE NOTICE 'Skipped public.% (owned by %, which this role cannot act for)', r.relname, r.owner;
