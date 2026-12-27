@@ -37,7 +37,20 @@ const DetailsSchema = z.object({
 });
 
 export const CreateContentSchema = BaseSchema.merge(DetailsSchema);
-export const PatchContentSchema = BaseSchema.omit({ type: true }).partial().merge(DetailsSchema.partial());
+/**
+ * PATCH changes only the fields that are sent. The create defaults
+ * (currency, is_free, is_published) are left out on purpose: Zod 4 fills
+ * defaults even in .partial(), so a title-only edit would publish a draft
+ * and reset its price settings.
+ */
+export const PatchContentSchema = BaseSchema.omit({ type: true })
+  .extend({
+    currency: z.string().min(1).optional().nullable(),
+    is_free: z.coerce.boolean().optional(),
+    is_published: z.coerce.boolean().optional(),
+  })
+  .partial()
+  .merge(DetailsSchema.partial());
 export const PutContentSchema = BaseSchema.merge(DetailsSchema);
 export const ContentIdSchema = z.object({ id: z.string().uuid() });
 
