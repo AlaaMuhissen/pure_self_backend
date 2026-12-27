@@ -43,7 +43,7 @@ export function errorHandler(
     const body: ApiResponse = {
       success: false,
       error: "Validation error",
-      message: err.errors.map((e) => `${e.path.join(".")}: ${e.message}`).join("; "),
+      message: err.issues.map((e) => `${e.path.join(".")}: ${e.message}`).join("; "),
     };
     res.status(400).json(body);
     return;

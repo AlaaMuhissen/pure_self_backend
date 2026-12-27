@@ -40,7 +40,7 @@ export async function patchMeHandler(req: AuthedRequest, res: Response) {
   const clerkUserId = req.auth!.clerkUserId;
   const parsed = UpdateMyProfileSchema.safeParse(req.body);
   if (!parsed.success) {
-    const first = parsed.error.errors[0];
+    const first = parsed.error.issues[0];
     return res.status(400).json({ success: false, error: first?.message ?? "Validation error" });
   }
   const body = parsed.data;

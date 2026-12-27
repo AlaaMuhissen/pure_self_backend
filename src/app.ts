@@ -20,10 +20,18 @@ app.set("trust proxy", Number(process.env.TRUST_PROXY ?? 1));
 // Security headers
 app.use(helmet());
 
-// CORS: restrict to known frontend origins in production
-const allowedOrigins = process.env.ALLOWED_ORIGINS
-  ? process.env.ALLOWED_ORIGINS.split(",").map((o) => o.trim())
-  : "*";
+// CORS: only the site itself may call the API from a browser.
+// ALLOWED_ORIGINS (comma separated) wins; otherwise the site's own address
+// (PUBLIC_APP_URL). Any origin is allowed only outside production, for local work.
+const listed = (process.env.ALLOWED_ORIGINS || process.env.PUBLIC_APP_URL || "")
+  .split(",")
+  .map((o) => o.trim().replace(/\/$/, ""))
+  .filter(Boolean);
+const allowedOrigins: string[] | "*" =
+  listed.length > 0 ? listed : process.env.NODE_ENV === "production" ? [] : "*";
+if (process.env.NODE_ENV === "production" && listed.length === 0) {
+  console.warn("[cors] ALLOWED_ORIGINS and PUBLIC_APP_URL are not set: browsers cannot call the API");
+}
 
 app.use(
   cors({
