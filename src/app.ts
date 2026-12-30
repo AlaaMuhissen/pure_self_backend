@@ -25,7 +25,14 @@ app.use(helmet());
 // (PUBLIC_APP_URL). Any origin is allowed only outside production, for local work.
 const listed = (process.env.ALLOWED_ORIGINS || process.env.PUBLIC_APP_URL || "")
   .split(",")
-  .map((o) => o.trim().replace(/\/$/, ""))
+  .map((o) => {
+    // The browser sends a bare origin (scheme://host[:port]), so compare in that form
+    try {
+      return new URL(o.trim()).origin;
+    } catch {
+      return "";
+    }
+  })
   .filter(Boolean);
 const allowedOrigins: string[] | "*" =
   listed.length > 0 ? listed : process.env.NODE_ENV === "production" ? [] : "*";
