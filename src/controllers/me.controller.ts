@@ -11,7 +11,7 @@
 import type { Response } from "express";
 import type { AuthedRequest } from "../middleware/clerkAuth.middleware";
 import { clerk } from "../config/clerk";
-import { getUserAccessByClerkId, upsertUser } from "../services/users.service";
+import { getUserAccessByClerkId, upsertClerkUser } from "../services/users.service";
 import { updateMyProfile, hasUpdatableFields } from "../services/me.service";
 import { listPurchasedContentIds } from "../services/contentAccess.service";
 import { UpdateMyProfileSchema } from "../schemas/user.schema";
@@ -19,18 +19,7 @@ import { UpdateMyProfileSchema } from "../schemas/user.schema";
 /** GET /me */
 export async function getMeHandler(req: AuthedRequest, res: Response) {
   const clerkUserId = req.auth!.clerkUserId;
-  const user = await clerk.users.getUser(clerkUserId);
-
-  const primaryEmail =
-    user.emailAddresses.find((e) => e.id === user.primaryEmailAddressId)?.emailAddress ?? null;
-
-  const dbUser = await upsertUser({
-    clerk_user_id: user.id,
-    email: primaryEmail,
-    name: user.fullName ?? user.firstName ?? user.username ?? null,
-    username: user.username ?? null,
-    profile_image: user.imageUrl ?? null,
-  });
+  const dbUser = await upsertClerkUser(await clerk.users.getUser(clerkUserId));
 
   return res.json({ success: true, data: dbUser });
 }

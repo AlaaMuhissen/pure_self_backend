@@ -32,6 +32,29 @@ export async function upsertUser(params: {
   return rows[0];
 }
 
+type ClerkUserLike = {
+  id: string;
+  username: string | null;
+  firstName: string | null;
+  fullName: string | null;
+  imageUrl: string;
+  primaryEmailAddressId: string | null;
+  emailAddresses: { id: string; emailAddress: string }[];
+};
+
+/** Saves a Clerk user into `users` (create or refresh). */
+export function upsertClerkUser(user: ClerkUserLike): Promise<User> {
+  const primaryEmail =
+    user.emailAddresses.find((e) => e.id === user.primaryEmailAddressId)?.emailAddress ?? null;
+  return upsertUser({
+    clerk_user_id: user.id,
+    email: primaryEmail,
+    name: user.fullName ?? user.firstName ?? user.username ?? null,
+    username: user.username ?? null,
+    profile_image: user.imageUrl ?? null,
+  });
+}
+
 /** Returns `{ role, subscription_active }` for a Clerk user, or `null`. */
 export async function getUserAccessByClerkId(clerkUserId: string) {
   const { rows } = await pool.query(
