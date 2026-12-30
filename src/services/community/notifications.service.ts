@@ -11,7 +11,8 @@
  *   - a post or video goes live (once, only if "notify on publish" is on,
  *     only to members who can read it, never for posts older than 48 h)
  *   - a reply to your comment
- *   - your membership is activated
+ *   - your membership is activated (a welcome email the first time, see
+ *     memberEmails.service) and a receipt when the admin records a payment
  *   - your membership ends within the warning days, or has ended
  *   - a message the admin sends to a group of members
  *   - a calendar event is added, changed, cancelled, or starts within a day
@@ -47,7 +48,9 @@ export type NotificationKind =
   | "event_new"
   | "event_updated"
   | "event_cancelled"
-  | "event_reminder";
+  | "event_reminder"
+  | "membership_welcome"
+  | "payment_receipt";
 
 /** Which preference toggle governs a kind. null = always on (account messages). */
 const PREF_FOR: Record<
@@ -67,7 +70,12 @@ const PREF_FOR: Record<
   event_updated: "announcements",
   event_cancelled: "announcements",
   event_reminder: "reminders",
+  membership_welcome: null,
+  payment_receipt: null,
 };
+
+/** Extra parts of an email, stored in the notification's data.email. */
+export type EmailParts = { details?: [string, string][]; link_label?: string };
 
 export type NotifyInput = {
   kind: NotificationKind;
@@ -77,6 +85,8 @@ export type NotifyInput = {
   data?: Record<string, unknown>;
   /** Push even if the member turned push off (used only for urgent account messages). */
   forcePush?: boolean;
+  /** Email even if the member turned email off (welcome and receipts). */
+  alwaysEmail?: boolean;
 };
 
 /**
@@ -116,9 +126,10 @@ export async function notify(userIds: string[], n: NotifyInput): Promise<number>
          FROM public.community_notifications n
          JOIN public.users u ON u.id = n.user_id
          LEFT JOIN public.community_notification_prefs np ON np.user_id = n.user_id
-        WHERE n.id = ANY($1::uuid[]) AND u.email IS NOT NULL AND COALESCE(np.email, true)
+        WHERE n.id = ANY($1::uuid[]) AND u.email IS NOT NULL
+          AND ($2::boolean OR COALESCE(np.email, true))
        ON CONFLICT DO NOTHING`,
-      [notifIds],
+      [notifIds, Boolean(n.alwaysEmail)],
     );
   }
   if (pushConfigured()) {
@@ -378,7 +389,7 @@ export async function processDeliveries(batch = 50) {
     link: string | null;
     kind: string;
     read_at: Date | null;
-    data: { event_id?: string } | null;
+    data: { event_id?: string; email?: EmailParts } | null;
   }>(
     `WITH due AS (
        SELECT d.id FROM public.community_deliveries d
@@ -411,6 +422,8 @@ export async function processDeliveries(batch = 50) {
           link: d.link,
           name: d.name,
           action: extras?.action ?? null,
+          details: d.data?.email?.details ?? null,
+          linkLabel: d.data?.email?.link_label,
         });
         await sendEmail(d.email, d.title, html, text, extras?.attachments);
       } else {

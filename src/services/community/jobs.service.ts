@@ -12,6 +12,7 @@ import { withTransaction } from "../../db/transaction";
 import { PLAYBACK_SESSION_TIMEOUT_SECONDS, videoConfigured } from "../../config/community";
 import { syncPendingVideos } from "./videos.service";
 import { announceNewPosts, processDeliveries, sendExpiryReminders } from "./notifications.service";
+import { sendWelcomes } from "./memberEmails.service";
 import { announcePendingEvents, sendEventReminders } from "./events.service";
 
 const JOB_LOCK_KEY = 834_221_908;
@@ -38,13 +39,16 @@ export async function runCommunityJobs(): Promise<CommunityJobResult> {
   // Notifications after the status changes above, so a post that just went
   // live or a member who just expired is included in this same run
   const announced = await announceNewPosts().catch((e) => (console.error("[jobs] announce", e), 0));
+  // Welcome members whose first period started today (a future-dated payment
+  // or a reactivation); members activated by the admin are welcomed at once
+  const welcomed = await sendWelcomes().catch((e) => (console.error("[jobs] welcome", e), []));
   const reminded = await sendExpiryReminders().catch(
     (e) => (console.error("[jobs] reminders", e), 0),
   );
   const events =
     (await announcePendingEvents().catch((e) => (console.error("[jobs] events", e), 0))) +
     (await sendEventReminders().catch((e) => (console.error("[jobs] event reminders", e), 0)));
-  result.notificationsCreated = announced + reminded + events;
+  result.notificationsCreated = announced + welcomed.length + reminded + events;
   const delivery = await processDeliveries().catch(
     (e) => (console.error("[jobs] deliveries", e), { sent: 0, failed: 0 }),
   );

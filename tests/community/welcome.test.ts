@@ -1,0 +1,100 @@
+import assert from "node:assert/strict";
+Object.assign(process.env, { RESEND_API_KEY: "re_test", EMAIL_FROM: "Lubna Space <c@ana.test>", VAPID_PUBLIC_KEY: "", VAPID_PRIVATE_KEY: "", PUBLIC_APP_URL: "https://ana.test" });
+
+// Fake Resend
+const emails: any[] = [];
+const real = globalThis.fetch;
+globalThis.fetch = (async (input: any, init: any = {}) => {
+  if (String(input) === "https://api.resend.com/emails") { emails.push(JSON.parse(init.body)); return Response.json({ id: "e" + emails.length }); }
+  return real(input, init);
+}) as typeof fetch;
+
+(async () => {
+  const { pool } = await import("../../src/db/supabase");
+  const N = await import("../../src/services/community/notifications.service");
+  const M = await import("../../src/services/community/members.service");
+  const W = await import("../../src/services/community/memberEmails.service");
+  const { runCommunityJobs } = await import("../../src/services/community/jobs.service");
+
+  const mk = async (c: string, role = "user") => (await pool.query("INSERT INTO users (clerk_user_id,name,email,role) VALUES ($1,$1,$2,$3) RETURNING id", [c, c + "@x.com", role])).rows[0].id;
+  const admin = await mk("adm", "admin"), a = await mk("a"), b = await mk("b"), c = await mk("c");
+  const actor = { userId: admin, ip: null };
+  const kinds = async (u: string) => (await N.listMyNotifications(u, { limit: 50 })).items.map((x: any) => x.kind);
+  const to = (addr: string) => emails.filter((e) => e.to[0] === addr);
+
+  // New member: welcome + receipt, even with email turned off
+  await N.savePrefs(a, { email: false });
+  const { id: am } = await M.addMemberByEmail("a@x.com", actor);
+  const p1 = await M.recordPayment(am, { amount: 30, currency: "usd", method: "bank_transfer", reference: "TR-77" }, actor);
+  assert.equal(p1.became_active, true);
+  await W.notifyMembershipStarted(am);
+  const no1 = await W.sendReceipt(p1.payment_id, am);
+  assert.match(no1, /^LS-\d{6}$/);
+  assert.deepEqual(await kinds(a), ["payment_receipt", "membership_welcome"]);
+  await N.processDeliveries(50);
+  const [welcome, receipt] = to("a@x.com");
+  assert.equal(welcome.subject, "أهلًا بكِ في المجتمع");
+  assert.ok(welcome.html.includes("الدخول إلى المجتمع"));
+  assert.match(welcome.html, /href="https:\/\/ana\.test\/community"/);
+  assert.equal(receipt.subject, `إيصال الدفع ${no1}`);
+  for (const s of [no1, "30 USD", "تحويل بنكي", "TR-77", "مدة الاشتراك"]) assert.ok(receipt.html.includes(s) && receipt.text.includes(s), s);
+
+  // The welcome goes out once, also when two callers race
+  await Promise.all([W.sendWelcomes([am]), W.sendWelcomes(), W.notifyMembershipStarted(am)]);
+  assert.equal((await kinds(a)).filter((k) => k === "membership_welcome").length, 1);
+
+  // Renewal: receipt only, and receipt numbers grow
+  const p2 = await M.recordPayment(am, { amount: 30, currency: "USD", method: "cash" }, actor);
+  assert.equal(p2.became_active, false);
+  const no2 = await W.sendReceipt(p2.payment_id);
+  assert.ok(no2 > no1);
+
+  // Free access and voided payments have no receipt; wrong member is 404
+  const { id: bm } = await M.addMemberByEmail("b@x.com", actor);
+  const free = await M.recordPayment(bm, { amount: 0, currency: "USD", method: "other" }, actor);
+  await assert.rejects(W.sendReceipt(free.payment_id), (e: any) => e.status === 400);
+  await M.voidPeriod(am, p2.period_id, { reason: "duplicate", voidPayment: true }, actor);
+  await assert.rejects(W.sendReceipt(p2.payment_id), (e: any) => e.status === 400);
+  await assert.rejects(W.resendReceipt(bm, p1.payment_id, actor), (e: any) => e.status === 404);
+  const again = await W.resendReceipt(am, p1.payment_id, actor);
+  assert.equal(again.receipt_no, no1);
+
+  // A member who lapsed and pays again gets "active again", not a second welcome
+  await pool.query("UPDATE community_periods SET starts_at = now() - interval '60 days', ends_at = now() - interval '1 day' WHERE member_id = $1", [am]);
+  await pool.query("UPDATE community_members SET entitled_until = now() - interval '1 day' WHERE id = $1", [am]);
+  await runCommunityJobs();
+  assert.equal((await pool.query("SELECT status FROM community_members WHERE id=$1", [am])).rows[0].status, "expired");
+  const p3 = await M.recordPayment(am, { amount: 30, currency: "USD", method: "cash" }, actor);
+  assert.equal(p3.became_active, true);
+  await W.notifyMembershipStarted(am);
+  const ka = await kinds(a);
+  assert.equal(ka.filter((k) => k === "membership_welcome").length, 1);
+  assert.equal(ka[0], "membership_activated");
+
+  // Future-dated payment: welcomed by the scheduler when the period starts
+  const { id: cm } = await M.addMemberByEmail("c@x.com", actor);
+  await M.recordPayment(cm, { amount: 30, currency: "USD", method: "cash", starts_at: new Date(Date.now() + 864e5), ends_at: new Date(Date.now() + 31 * 864e5) }, actor);
+  await runCommunityJobs();
+  assert.ok(!(await kinds(c)).includes("membership_welcome"));
+  await pool.query("UPDATE community_periods SET starts_at = now() - interval '1 minute' WHERE member_id = $1", [cm]);
+  await runCommunityJobs();
+  assert.ok((await kinds(c)).includes("membership_welcome"));
+  assert.equal(to("c@x.com").length, 1);
+
+  // Add by username (accounts without an email), with or without @
+  const u = (await pool.query("INSERT INTO users (clerk_user_id,name,username) VALUES ('nu','noor','Noor_22') RETURNING id")).rows[0].id;
+  const byName = await M.addMemberByEmail("@noor_22", actor);
+  assert.equal(byName.created, true);
+  assert.equal((await pool.query("SELECT user_id FROM community_members WHERE id=$1", [byName.id])).rows[0].user_id, u);
+  await assert.rejects(M.addMemberByEmail("nobody", actor), /User not found/);
+  const { AddMemberSchema } = await import("../../src/schemas/community.schema");
+  assert.equal(AddMemberSchema.parse({ email: "a@x.com" }).identifier, "a@x.com");
+  assert.equal(AddMemberSchema.parse({ identifier: "Noor_22" }).identifier, "Noor_22");
+  assert.throws(() => AddMemberSchema.parse({}));
+
+  // Member detail shows the receipt number
+  const detail = await M.getMemberDetail(am);
+  assert.ok(detail.payments.some((p: any) => p.receipt_no && p.receipt_sent_at));
+
+  console.log(`WELCOME AND RECEIPT OK (${emails.length} emails)`); await pool.end();
+})().catch(err => { console.error(err); process.exit(1); });
