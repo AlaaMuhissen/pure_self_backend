@@ -34,7 +34,8 @@ globalThis.fetch = (async (input: any, init: any = {}) => {
   await N.processDeliveries(50);
   const [welcome, receipt] = to("a@x.com");
   assert.equal(welcome.subject, "أهلًا بكِ في المجتمع");
-  assert.ok(welcome.html.includes("الدخول إلى المجتمع") && welcome.html.includes("https://ana.test/community"));
+  assert.ok(welcome.html.includes("الدخول إلى المجتمع"));
+  assert.match(welcome.html, /href="https:\/\/ana\.test\/community"/);
   assert.equal(receipt.subject, `إيصال الدفع ${no1}`);
   for (const s of [no1, "30 USD", "تحويل بنكي", "TR-77", "مدة الاشتراك"]) assert.ok(receipt.html.includes(s) && receipt.text.includes(s), s);
 
