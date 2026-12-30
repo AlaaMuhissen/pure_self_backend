@@ -27,6 +27,8 @@ import { adminBookingsRouter } from "./admin/admin.bookings.routes";
 import { adminSpecialistsRouter } from "./admin/specialists.routes";
 import { adminReviewsRouter } from "./admin/admin.reviews.routes";
 
+import { internalRouter } from "./internal.routes";
+
 const router = Router();
 
 router.get("/health", (_req, res) => {
@@ -56,5 +58,8 @@ router.use("/admin/bookings", adminBookingsRouter);
 router.use("/admin/specialists", adminSpecialistsRouter);
 router.use("/admin/reviews", adminReviewsRouter);
 router.use("/admin", adminContentRouter);
+
+// Infrastructure (scheduler); protected by CRON_SECRET, not by Clerk
+router.use("/internal", internalRouter);
 
 export default router;

@@ -12,6 +12,11 @@ import { errorHandler } from "./middleware/error.middleware";
 
 const app = express();
 
+// Behind the host's proxy (Vercel, Render, Railway...): trust the first hop so
+// req.ip is the visitor's address. Needed for per-IP rate limits and the
+// playback log. Set TRUST_PROXY=0 when running without a proxy.
+app.set("trust proxy", Number(process.env.TRUST_PROXY ?? 1));
+
 // Security headers
 app.use(helmet());
 
