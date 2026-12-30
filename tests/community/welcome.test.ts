@@ -137,6 +137,12 @@ globalThis.fetch = (async (input: any, init: any = {}) => {
   const detail = await M.getMemberDetail(am);
   assert.ok(detail.payments.some((p: any) => p.receipt_no && p.receipt_sent_at));
 
+  // New Clerk account saved on her first request (username only, no email)
+  const { upsertClerkUser } = await import("../../src/services/users.service");
+  const fresh = await upsertClerkUser({ id: "user_new1", username: "new_one", firstName: null, fullName: null, imageUrl: "https://img/x.png", primaryEmailAddressId: null, emailAddresses: [] });
+  assert.equal(fresh.username, "new_one"); assert.equal(fresh.email, null); assert.equal(fresh.name, "new_one");
+  assert.equal((await upsertClerkUser({ id: "user_new1", username: "new_one", firstName: "Lana", fullName: "Lana K", imageUrl: "", primaryEmailAddressId: "e1", emailAddresses: [{ id: "e1", emailAddress: "lana@x.com" }] })).email, "lana@x.com");
+
   // Start-up check: nothing missing after the runner applied every migration
   const { warnAboutPendingMigrations } = await import("../../src/db/migrationCheck");
   assert.deepEqual(await warnAboutPendingMigrations(), []);

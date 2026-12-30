@@ -2,6 +2,18 @@ import type { Request, Response, NextFunction } from "express";
 import { getAuth } from "@clerk/express";
 
 import { pool } from "../db/supabase";
+import { clerk } from "../config/clerk";
+import { upsertClerkUser } from "../services/users.service";
+
+async function createFromClerk(clerkUserId: string): Promise<{ id: string; role: string } | null> {
+  try {
+    const row = await upsertClerkUser(await clerk.users.getUser(clerkUserId));
+    return { id: row.id, role: row.role ?? "user" };
+  } catch (e) {
+    console.error("[auth] could not save new user", e instanceof Error ? e.message : e);
+    return null;
+  }
+}
 
 export type AuthedRequest = Request & {
   auth?: {
@@ -12,7 +24,8 @@ export type AuthedRequest = Request & {
 };
 
 /**
- * Requires a Clerk session AND an existing row in `public.users`.
+ * Requires a Clerk session and a row in `public.users` (created from Clerk
+ * on the first request if GET /me has not done it yet).
  * Attaches `{ clerkUserId, userId, role }` to `req.auth`.
  */
 export async function clerkAuth(req: AuthedRequest, res: Response, next: NextFunction) {
@@ -27,9 +40,13 @@ export async function clerkAuth(req: AuthedRequest, res: Response, next: NextFun
       [clerkUserId],
     );
 
-    const user = rows[0];
+    let user = rows[0];
     if (!user) {
-      return res.status(404).json({ success: false, error: "User not found" });
+      // A brand-new account: the page may call the API before GET /me has
+      // saved her. Save her now instead of answering 404.
+      const created = await createFromClerk(clerkUserId);
+      if (!created) return res.status(404).json({ success: false, error: "User not found" });
+      user = created;
     }
 
     req.auth = { clerkUserId, userId: user.id, role: user.role };
