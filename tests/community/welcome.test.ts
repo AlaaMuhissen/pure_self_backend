@@ -80,6 +80,17 @@ globalThis.fetch = (async (input: any, init: any = {}) => {
   assert.ok((await kinds(c)).includes("membership_welcome"));
   assert.equal(to("c@x.com").length, 1);
 
+  // Add by username (accounts without an email), with or without @
+  const u = (await pool.query("INSERT INTO users (clerk_user_id,name,username) VALUES ('nu','noor','Noor_22') RETURNING id")).rows[0].id;
+  const byName = await M.addMemberByEmail("@noor_22", actor);
+  assert.equal(byName.created, true);
+  assert.equal((await pool.query("SELECT user_id FROM community_members WHERE id=$1", [byName.id])).rows[0].user_id, u);
+  await assert.rejects(M.addMemberByEmail("nobody", actor), /User not found/);
+  const { AddMemberSchema } = await import("../../src/schemas/community.schema");
+  assert.equal(AddMemberSchema.parse({ email: "a@x.com" }).identifier, "a@x.com");
+  assert.equal(AddMemberSchema.parse({ identifier: "Noor_22" }).identifier, "Noor_22");
+  assert.throws(() => AddMemberSchema.parse({}));
+
   // Member detail shows the receipt number
   const detail = await M.getMemberDetail(am);
   assert.ok(detail.payments.some((p: any) => p.receipt_no && p.receipt_sent_at));

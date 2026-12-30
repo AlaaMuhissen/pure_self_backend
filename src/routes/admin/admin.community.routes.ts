@@ -6,7 +6,7 @@
  *   GET    /admin/community/overview
  *   GET    /admin/community/analytics?from=YYYY-MM-DD&to=YYYY-MM-DD
  *   GET    /admin/community/members?status=&q=&limit=&offset=
- *   POST   /admin/community/members                 { email }
+ *   POST   /admin/community/members                 { identifier: email or username }
  *   GET    /admin/community/members/:id
  *   POST   /admin/community/members/:id/payments    record payment + period (+ welcome, receipt)
  *   POST   /admin/community/members/:id/payments/:paymentId/receipt   send the receipt again

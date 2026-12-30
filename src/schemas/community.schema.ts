@@ -21,9 +21,14 @@ export const MemberListQuery = z.object({
   offset: z.coerce.number().int().min(0).max(100_000).default(0),
 });
 
-export const AddMemberSchema = z.object({
-  email: z.string().trim().email().max(254),
-});
+/** Email or username of her account ("email" kept for older clients). */
+export const AddMemberSchema = z
+  .object({
+    identifier: z.string().trim().min(2).max(254).optional(),
+    email: z.string().trim().min(2).max(254).optional(),
+  })
+  .refine((v) => v.identifier || v.email, { message: "Email or username is required" })
+  .transform((v) => ({ identifier: (v.identifier || v.email)! }));
 
 export const RecordPaymentSchema = z
   .object({

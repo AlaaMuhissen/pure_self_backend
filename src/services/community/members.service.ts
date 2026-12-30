@@ -305,11 +305,19 @@ export async function getMemberDetail(memberId: string) {
   };
 }
 
-/** Adds someone who arranged payment without pressing Join. */
-export async function addMemberByEmail(email: string, actor: Actor) {
+/**
+ * Adds someone who arranged payment without pressing Join. Finds her by
+ * email or by username (sign-up asks only for a username, so many accounts
+ * have no email).
+ */
+export async function addMemberByEmail(identifier: string, actor: Actor) {
+  const value = identifier.trim().replace(/^@/, "");
+  const byEmail = value.includes("@");
   const { rows: users } = await pool.query<{ id: string }>(
-    `SELECT id FROM public.users WHERE lower(email) = lower($1) LIMIT 1`,
-    [email.trim()],
+    byEmail
+      ? `SELECT id FROM public.users WHERE lower(email) = lower($1) LIMIT 1`
+      : `SELECT id FROM public.users WHERE lower(username) = lower($1) LIMIT 1`,
+    [value],
   );
   if (!users[0]) throw new Error("User not found");
 

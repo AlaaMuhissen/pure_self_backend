@@ -75,8 +75,8 @@ export async function memberDetailHandler(req: AuthedRequest, res: Response) {
 }
 
 export async function addMemberHandler(req: AuthedRequest, res: Response) {
-  const { email } = AddMemberSchema.parse(req.body);
-  const result = await addMemberByEmail(email, actor(req));
+  const { identifier } = AddMemberSchema.parse(req.body);
+  const result = await addMemberByEmail(identifier, actor(req));
   res.status(result.created ? 201 : 200).json({ success: true, data: result });
 }
 
