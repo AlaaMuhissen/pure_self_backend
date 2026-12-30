@@ -1,0 +1,124 @@
+/**
+ * @file admin/community.controller.ts
+ * @description Admin endpoints for community members, payments, settings,
+ *   overview and audit log. Routes are guarded by clerkAuth + requireAdmin.
+ */
+import type { Response } from "express";
+import type { AuthedRequest } from "../../middleware/clerkAuth.middleware";
+import {
+  AddMemberSchema,
+  AuditQuery,
+  MemberListQuery,
+  NoteSchema,
+  RecordPaymentSchema,
+  RevokeSchema,
+  SettingsSchema,
+  SuspendSchema,
+  Uuid,
+  VoidPeriodSchema,
+} from "../../schemas/community.schema";
+import {
+  addMemberByEmail,
+  addNote,
+  getMemberDetail,
+  getOverview,
+  listAuditLog,
+  listMembers,
+  reactivateMember,
+  recordPayment,
+  revokeMember,
+  suspendMember,
+  voidPeriod,
+  type Actor,
+} from "../../services/community/members.service";
+import { getSettings, updateSettings } from "../../services/community/settings.service";
+
+function actor(req: AuthedRequest): Actor {
+  const userId = req.auth?.userId;
+  if (!userId) throw new Error("Unauthorized");
+  return { userId, ip: req.ip ?? null };
+}
+
+export async function overviewHandler(_req: AuthedRequest, res: Response) {
+  res.json({ success: true, data: await getOverview() });
+}
+
+export async function listMembersHandler(req: AuthedRequest, res: Response) {
+  const q = MemberListQuery.parse(req.query);
+  res.json({
+    success: true,
+    data: await listMembers({ filter: q.status, q: q.q, limit: q.limit, offset: q.offset }),
+  });
+}
+
+export async function memberDetailHandler(req: AuthedRequest, res: Response) {
+  res.json({ success: true, data: await getMemberDetail(Uuid.parse(req.params.id)) });
+}
+
+export async function addMemberHandler(req: AuthedRequest, res: Response) {
+  const { email } = AddMemberSchema.parse(req.body);
+  const result = await addMemberByEmail(email, actor(req));
+  res.status(result.created ? 201 : 200).json({ success: true, data: result });
+}
+
+export async function recordPaymentHandler(req: AuthedRequest, res: Response) {
+  const body = RecordPaymentSchema.parse(req.body);
+  const result = await recordPayment(Uuid.parse(req.params.id), body, actor(req));
+  res.status(201).json({ success: true, data: result });
+}
+
+export async function voidPeriodHandler(req: AuthedRequest, res: Response) {
+  const body = VoidPeriodSchema.parse(req.body);
+  const member = await voidPeriod(
+    Uuid.parse(req.params.id),
+    Uuid.parse(req.params.periodId),
+    { reason: body.reason, voidPayment: body.void_payment },
+    actor(req),
+  );
+  res.json({ success: true, data: member });
+}
+
+export async function suspendHandler(req: AuthedRequest, res: Response) {
+  const body = SuspendSchema.parse(req.body);
+  res.json({
+    success: true,
+    data: await suspendMember(Uuid.parse(req.params.id), body, actor(req)),
+  });
+}
+
+export async function revokeHandler(req: AuthedRequest, res: Response) {
+  const { reason } = RevokeSchema.parse(req.body);
+  res.json({
+    success: true,
+    data: await revokeMember(Uuid.parse(req.params.id), reason, actor(req)),
+  });
+}
+
+export async function reactivateHandler(req: AuthedRequest, res: Response) {
+  res.json({ success: true, data: await reactivateMember(Uuid.parse(req.params.id), actor(req)) });
+}
+
+export async function addNoteHandler(req: AuthedRequest, res: Response) {
+  const { body } = NoteSchema.parse(req.body);
+  res
+    .status(201)
+    .json({ success: true, data: await addNote(Uuid.parse(req.params.id), body, actor(req)) });
+}
+
+export async function getSettingsHandler(_req: AuthedRequest, res: Response) {
+  res.json({ success: true, data: await getSettings() });
+}
+
+export async function updateSettingsHandler(req: AuthedRequest, res: Response) {
+  const patch = SettingsSchema.parse(req.body);
+  const a = actor(req);
+  res.json({ success: true, data: await updateSettings(patch, a.userId, a.ip) });
+}
+
+export async function auditLogHandler(req: AuthedRequest, res: Response) {
+  const q = AuditQuery.parse(req.query);
+  res.json({
+    success: true,
+    data: await listAuditLog({ targetType: q.target_type, limit: q.limit, offset: q.offset }),
+  });
+}

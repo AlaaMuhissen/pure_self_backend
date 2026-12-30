@@ -1,6 +1,7 @@
 import type { Request, Response, NextFunction } from "express";
 import { ZodError } from "zod";
 import type { ApiResponse } from "../types";
+import { HttpError } from "../libs/httpError";
 
 /** Maps the error messages thrown by helpers/services to HTTP status codes. */
 export function statusForError(msg: string): number {
@@ -22,6 +23,11 @@ export function errorHandler(
   _next: NextFunction,
 ): void {
   if (res.headersSent) return;
+
+  if (err instanceof HttpError) {
+    res.status(err.status).json({ success: false, error: err.message } satisfies ApiResponse);
+    return;
+  }
 
   if (err instanceof ZodError) {
     const body: ApiResponse = {
