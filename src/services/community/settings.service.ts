@@ -20,6 +20,9 @@ export type CommunitySettings = {
   whatsapp_number: string | null;
   whatsapp_message: string;
   renew_whatsapp_message: string;
+  /** Welcome email, edited by the admin. {link}, {name} and {until} are filled in. */
+  welcome_email_subject: string;
+  welcome_email_text: string;
   expiry_warning_days: number;
   max_concurrent_streams: number;
   landing_content: LandingContent;
@@ -28,7 +31,7 @@ export type CommunitySettings = {
 };
 
 const COLUMNS = `price::float8 AS price, currency, period_days, whatsapp_number, whatsapp_message,
-  renew_whatsapp_message, expiry_warning_days, max_concurrent_streams, landing_content,
+  renew_whatsapp_message, welcome_email_subject, welcome_email_text, expiry_warning_days, max_concurrent_streams, landing_content,
   terms_text, updated_at`;
 
 export async function getSettings(db: Pool | PoolClient = pool): Promise<CommunitySettings> {
@@ -48,6 +51,8 @@ const EDITABLE: (keyof SettingsPatch)[] = [
   "whatsapp_number",
   "whatsapp_message",
   "renew_whatsapp_message",
+  "welcome_email_subject",
+  "welcome_email_text",
   "expiry_warning_days",
   "max_concurrent_streams",
   "landing_content",

@@ -121,14 +121,14 @@ const pushes: any[] = []; const gone = new Set<string>();
   const aKinds = (await N.listMyNotifications(a, { limit: 50 })).items.map((x: any) => x.kind);
   assert.equal(aKinds.filter((k: string) => k === "admin_reply").length, 1); assert.equal(aKinds.filter((k: string) => k === "comment_reply").length, 0);
 
-  // Expiry reminders: once per period; a (reminders off) gets none; expired e gets "ended"
+  // Renewal reminders: once per period, also with reminders off (account message); expired e gets "ended" in the app
   await pool.query("UPDATE community_periods SET ends_at = now() + interval '3 days' WHERE member_id IN ($1,$2) AND voided_at IS NULL", [am, bm]);
   const { withTransaction } = await import("../../src/db/transaction"); const { recalcMember } = await import("../../src/services/community/entitlement.service");
   for (const id of [am, bm, em]) await withTransaction((cl: any) => recalcMember(cl, id));
   const jobs = await runCommunityJobs();
   assert.ok((jobs.notificationsCreated ?? 0) >= 2);
   assert.equal((await N.listMyNotifications(b, { limit: 50 })).items.filter((x: any) => x.kind === "expiring_soon").length, 1);
-  assert.equal((await N.listMyNotifications(a, { limit: 50 })).items.filter((x: any) => x.kind === "expiring_soon").length, 0);
+  assert.equal((await N.listMyNotifications(a, { limit: 50 })).items.filter((x: any) => x.kind === "expiring_soon").length, 1);
   assert.equal((await N.listMyNotifications(e, { limit: 50 })).items.filter((x: any) => x.kind === "expired").length, 1);
   await runCommunityJobs();
   assert.equal((await N.listMyNotifications(b, { limit: 50 })).items.filter((x: any) => x.kind === "expiring_soon").length, 1, "once only");

@@ -19,6 +19,7 @@ import { badRequest, notFound } from "../../libs/httpError";
 import { notify, notifyActivated } from "./notifications.service";
 import type { Actor } from "./members.service";
 import { logAudit } from "./audit.service";
+import { getSettings } from "./settings.service";
 
 const dayFmt = new Intl.DateTimeFormat("ar-u-ca-gregory-nu-latn", {
   timeZone: APP_TIMEZONE,
@@ -57,24 +58,54 @@ export type MemberDocument = {
   name: string | null;
   /** Receipt number, receipts only. */
   receipt_no?: string;
+  /** The body is the whole letter (the welcome): no greeting or title line. */
+  plain?: boolean;
 };
 
-const WELCOME_TITLE = "أهلًا بكِ في المجتمع";
+const COMMUNITY_URL = () => new URL("/community", PUBLIC_APP_URL).toString();
 
-function welcomeBody(entitledUntil: Date | null, closing: string): string {
-  const until = entitledUntil
-    ? `عضويتكِ فعّالة الآن حتى ${dayFmt.format(entitledUntil)}.`
-    : "عضويتكِ فعّالة الآن.";
-  return [
-    `يسعدنا انضمامكِ! ${until}`,
-    "",
-    "ماذا ينتظركِ في الداخل:",
-    "• فيديوهات ومنشورات من المختصات",
-    "• لقاءات مباشرة في التقويم، تصلكِ دعوتها بالبريد",
-    "• مساحة للأسئلة والتعليقات مع العضوات",
-    "",
-    closing,
-  ].join("\n");
+/** Used only if the admin cleared the welcome text in Settings. */
+const FALLBACK_WELCOME = [
+  "عزيزتي،",
+  "",
+  "يسعدنا انضمامكِ إلى المجتمع! عضويتكِ فعّالة حتى {until}.",
+  "",
+  "رابط الدخول إلى المجتمع:",
+  "{link}",
+].join("\n");
+
+/** The welcome as the admin wrote it in Settings, with {link}, {name}, {until} filled in. */
+async function welcomeFor(m: {
+  name: string | null;
+  username?: string | null;
+  entitled_until: Date | null;
+}): Promise<{ subject: string; body: string }> {
+  const settings = await getSettings();
+  const text = settings.welcome_email_text?.trim() || FALLBACK_WELCOME;
+  const body = text
+    .replace(/\{link\}/g, COMMUNITY_URL())
+    .replace(/\{name\}/g, m.name || m.username || "")
+    .replace(/\{until\}/g, m.entitled_until ? dayFmt.format(m.entitled_until) : "");
+  return { subject: settings.welcome_email_subject || "Welcome to Our Community! 🤍", body };
+}
+
+async function queueWelcome(m: {
+  id: string;
+  user_id: string;
+  name: string | null;
+  username: string | null;
+  entitled_until: Date | null;
+}) {
+  const w = await welcomeFor(m);
+  return notify([m.user_id], {
+    kind: "membership_welcome",
+    title: w.subject,
+    body: w.body,
+    link: "/community",
+    data: { member_id: m.id, email: { link_label: "الدخول إلى المجتمع", plain: true } },
+    forcePush: true,
+    alwaysEmail: true,
+  });
 }
 
 /**
@@ -86,54 +117,64 @@ export async function sendWelcomes(memberIds?: string[]): Promise<string[]> {
     id: string;
     user_id: string;
     entitled_until: Date | null;
+    name: string | null;
+    username: string | null;
   }>(
-    `UPDATE public.community_members
-        SET welcome_sent_at = now()
-      WHERE status = 'active' AND welcome_sent_at IS NULL
-        ${memberIds ? "AND id = ANY($1::uuid[])" : ""}
-      RETURNING id, user_id, entitled_until`,
+    `WITH w AS (
+       UPDATE public.community_members
+          SET welcome_sent_at = now()
+        WHERE status = 'active' AND welcome_sent_at IS NULL
+          ${memberIds ? "AND id = ANY($1::uuid[])" : ""}
+        RETURNING id, user_id, entitled_until)
+     SELECT w.*, u.name, u.username FROM w JOIN public.users u ON u.id = w.user_id`,
     memberIds ? [memberIds] : [],
   );
-  for (const m of rows) {
-    await notify([m.user_id], {
-      kind: "membership_welcome",
-      title: WELCOME_TITLE,
-      body: welcomeBody(m.entitled_until, "يمكنكِ الدخول في أي وقت من الزر بالأسفل."),
-      link: "/community",
-      data: { member_id: m.id, email: { link_label: "الدخول إلى المجتمع" } },
-      forcePush: true,
-      alwaysEmail: true,
-    });
-  }
+  for (const m of rows) await queueWelcome(m);
   return rows.map((r) => r.id);
 }
 
-/** The welcome as a document (for the admin's PDF). */
-export async function welcomeDocument(memberId: string): Promise<MemberDocument> {
+async function memberWithUser(memberId: string) {
   const { rows } = await pool.query<{
+    id: string;
+    user_id: string;
     entitled_until: Date | null;
     status: string;
     name: string | null;
     username: string | null;
+    email: string | null;
   }>(
-    `SELECT m.entitled_until, m.status, u.name, u.username
+    `SELECT m.id, m.user_id, m.entitled_until, m.status, u.name, u.username, u.email
        FROM public.community_members m JOIN public.users u ON u.id = m.user_id
       WHERE m.id = $1`,
     [memberId],
   );
-  const m = rows[0];
-  if (!m) throw notFound("Member not found");
+  if (!rows[0]) throw notFound("Member not found");
+  return rows[0];
+}
+
+/** The welcome as a document (for the admin's PDF). */
+export async function welcomeDocument(memberId: string): Promise<MemberDocument> {
+  const m = await memberWithUser(memberId);
   if (m.status !== "active") throw badRequest("The membership is not active");
-  return {
-    kind: "welcome",
-    title: WELCOME_TITLE,
-    body: welcomeBody(
-      m.entitled_until,
-      `يمكنكِ الدخول في أي وقت من الموقع: ${new URL("/community", PUBLIC_APP_URL).toString()}`,
-    ),
-    details: [],
-    name: m.name || m.username,
-  };
+  const w = await welcomeFor(m);
+  return { kind: "welcome", title: w.subject, body: w.body, details: [], name: m.name || m.username, plain: true };
+}
+
+/** Admin action: email the welcome again. */
+export async function resendWelcome(memberId: string, actor: Actor) {
+  const m = await memberWithUser(memberId);
+  if (m.status !== "active") throw badRequest("The membership is not active");
+  if (!m.email) throw badRequest("This account has no email address");
+  await pool.query(`UPDATE public.community_members SET welcome_sent_at = now() WHERE id = $1`, [m.id]);
+  await queueWelcome(m);
+  await logAudit({
+    actorId: actor.userId,
+    action: "member.welcome_resend",
+    targetType: "member",
+    targetId: m.id,
+    ip: actor.ip,
+  });
+  return { sent: true };
 }
 
 /**
@@ -230,6 +271,7 @@ export async function sendReceipt(paymentId: string, memberId?: string): Promise
 
 /** Admin action: send the receipt of a payment again. */
 export async function resendReceipt(memberId: string, paymentId: string, actor: Actor) {
+  if (!(await memberWithUser(memberId)).email) throw badRequest("This account has no email address");
   const receipt_no = await sendReceipt(paymentId, memberId);
   await logAudit({
     actorId: actor.userId,
