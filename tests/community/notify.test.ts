@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import webpush from "web-push";
+import * as webpush from "web-push";
 const keys = webpush.generateVAPIDKeys();
 Object.assign(process.env, { RESEND_API_KEY: "re_test", EMAIL_FROM: "مجتمع أنا <c@ana.test>", VAPID_PUBLIC_KEY: keys.publicKey, VAPID_PRIVATE_KEY: keys.privateKey, VAPID_SUBJECT: "mailto:a@b.c", PUBLIC_APP_URL: "https://ana.test" });
 
@@ -17,12 +17,13 @@ globalThis.fetch = (async (input: any, init: any = {}) => {
 }) as typeof fetch;
 // Fake push service
 const pushes: any[] = []; const gone = new Set<string>();
-(webpush as any).sendNotification = async (sub: any, payload: string) => {
-  if (gone.has(sub.endpoint)) { const e: any = new Error("Gone"); e.statusCode = 410; throw e; }
-  pushes.push({ endpoint: sub.endpoint, ...JSON.parse(payload) });
-};
 
 (async () => {
+  const channels = await import("../../src/services/community/channels.service");
+  (channels.pushClient as any).send = async (sub: any, payload: string) => {
+    if (gone.has(sub.endpoint)) { const e: any = new Error("Gone"); e.statusCode = 410; throw e; }
+    pushes.push({ endpoint: sub.endpoint, ...JSON.parse(payload) });
+  };
   const { pool } = await import("../../src/db/supabase");
   const N = await import("../../src/services/community/notifications.service");
   const members = await import("../../src/services/community/members.service");
