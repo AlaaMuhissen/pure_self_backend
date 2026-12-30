@@ -29,7 +29,7 @@ import { adminReviewsRouter } from "./admin/admin.reviews.routes";
 
 import { internalRouter } from "./internal.routes";
 import { communityRouter } from "./community.routes";
-import { adminCommunityRouter } from "./admin/admin.community.routes";
+import { adminCommunityRouter, staffCommunityRouter } from "./admin/admin.community.routes";
 
 const router = Router();
 
@@ -60,6 +60,8 @@ router.use("/admin/users", adminUsersRouter);
 router.use("/admin/bookings", adminBookingsRouter);
 router.use("/admin/specialists", adminSpecialistsRouter);
 router.use("/admin/reviews", adminReviewsRouter);
+// Staff routes first: admins and specialists; the rest of /admin/community is admin only
+router.use("/admin/community", staffCommunityRouter);
 router.use("/admin/community", adminCommunityRouter);
 router.use("/admin", adminContentRouter);
 

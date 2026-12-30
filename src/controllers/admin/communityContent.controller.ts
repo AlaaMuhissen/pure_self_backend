@@ -5,7 +5,7 @@
  */
 import type { Response } from "express";
 import type { AuthedRequest } from "../../middleware/clerkAuth.middleware";
-import { badRequest } from "../../libs/httpError";
+import { badRequest, HttpError } from "../../libs/httpError";
 import {
   AdminPostsQuery,
   BanSchema,
@@ -41,14 +41,36 @@ function actor(req: AuthedRequest): Actor {
   return { userId, ip: req.ip ?? null };
 }
 
+/** Specialists may change only posts they wrote; admins may change any. */
+export async function assertCanEditPost(req: AuthedRequest, postId: string) {
+  if (req.auth?.role === "admin") return;
+  const { rows } = await pool.query<{ author_id: string | null }>(
+    `SELECT author_id FROM public.community_posts WHERE id = $1`,
+    [postId],
+  );
+  if (!rows[0]) throw new Error("Not found");
+  if (rows[0].author_id !== req.auth?.userId)
+    throw new HttpError(403, "You can only edit your own posts");
+}
+
+/** Adds can_edit for the caller to each listed post. */
+function withCanEdit<T extends { author_id?: string | null }>(req: AuthedRequest, item: T) {
+  const isAdmin = req.auth?.role === "admin";
+  return { ...item, can_edit: isAdmin || item.author_id === req.auth?.userId };
+}
+
 // ── Posts ────────────────────────────────────────────────────────────────────
 
 export async function listPostsHandler(req: AuthedRequest, res: Response) {
-  res.json({ success: true, data: await listAdminPosts(AdminPostsQuery.parse(req.query)) });
+  const data = await listAdminPosts(AdminPostsQuery.parse(req.query));
+  res.json({ success: true, data: { ...data, items: data.items.map((i) => withCanEdit(req, i)) } });
 }
 
 export async function getPostHandler(req: AuthedRequest, res: Response) {
-  res.json({ success: true, data: await getAdminPost(Uuid.parse(req.params.id)) });
+  res.json({
+    success: true,
+    data: withCanEdit(req, await getAdminPost(Uuid.parse(req.params.id))),
+  });
 }
 
 export async function createPostHandler(req: AuthedRequest, res: Response) {
@@ -58,11 +80,15 @@ export async function createPostHandler(req: AuthedRequest, res: Response) {
 
 export async function updatePostHandler(req: AuthedRequest, res: Response) {
   const input = PostSchema.parse(req.body);
-  res.json({ success: true, data: await updatePost(Uuid.parse(req.params.id), input, actor(req)) });
+  const id = Uuid.parse(req.params.id);
+  await assertCanEditPost(req, id);
+  res.json({ success: true, data: withCanEdit(req, await updatePost(id, input, actor(req))) });
 }
 
 export async function deletePostHandler(req: AuthedRequest, res: Response) {
-  await deletePost(Uuid.parse(req.params.id), actor(req));
+  const id = Uuid.parse(req.params.id);
+  await assertCanEditPost(req, id);
+  await deletePost(id, actor(req));
   res.json({ success: true });
 }
 

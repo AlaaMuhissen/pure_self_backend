@@ -17,6 +17,9 @@
  *   PUT    /admin/community/settings
  *   GET    /admin/community/audit-log?target_type=&limit=&offset=
  *
+ *   Admin and specialist (staffCommunityRouter): posts, uploads, videos,
+ *   listing categories. Everything else below is admin only.
+ *
  *   GET    /admin/community/posts?status=&type=&q=&limit=&offset=
  *   POST   /admin/community/posts
  *   GET    /admin/community/posts/:id
@@ -103,6 +106,39 @@ function requireAdmin(req: AuthedRequest, res: Response, next: NextFunction) {
   next();
 }
 
+function requireStaff(req: AuthedRequest, res: Response, next: NextFunction) {
+  if (req.auth?.role !== "admin" && req.auth?.role !== "specialist") {
+    res.status(403).json({ success: false, error: "Forbidden" });
+    return;
+  }
+  next();
+}
+
+/**
+ * Content routes shared by admins and specialists. Mounted before the
+ * admin-only router on the same prefix; middleware is attached per route so
+ * requests for other paths pass through untouched. Specialists may edit and
+ * delete only their own posts and videos (checked in the handlers).
+ */
+export const staffCommunityRouter = Router();
+const staff = [communityAdminLimiter, clerkAuth, requireStaff];
+
+staffCommunityRouter.get("/posts", ...staff, listPostsHandler);
+staffCommunityRouter.post("/posts", ...staff, createPostHandler);
+staffCommunityRouter.get("/posts/:id", ...staff, getPostHandler);
+staffCommunityRouter.put("/posts/:id", ...staff, updatePostHandler);
+staffCommunityRouter.delete("/posts/:id", ...staff, deletePostHandler);
+staffCommunityRouter.post("/uploads", ...staff, communityUpload, uploadHandler);
+staffCommunityRouter.get("/videos/config", ...staff, videoStatusHandler);
+staffCommunityRouter.get("/videos", ...staff, listVideosHandler);
+staffCommunityRouter.post("/videos", ...staff, createVideoHandler);
+staffCommunityRouter.get("/videos/:id", ...staff, getVideoHandler);
+staffCommunityRouter.put("/videos/:id", ...staff, updateVideoHandler);
+staffCommunityRouter.delete("/videos/:id", ...staff, deleteVideoHandler);
+staffCommunityRouter.post("/videos/:id/upload", ...staff, retryUploadHandler);
+staffCommunityRouter.post("/videos/:id/sync", ...staff, syncVideoHandler);
+staffCommunityRouter.get("/video-categories", ...staff, listCategoriesHandler);
+
 export const adminCommunityRouter = Router();
 
 adminCommunityRouter.use(communityAdminLimiter, clerkAuth, requireAdmin);
@@ -124,13 +160,6 @@ adminCommunityRouter.put("/settings", updateSettingsHandler);
 
 adminCommunityRouter.get("/audit-log", auditLogHandler);
 
-adminCommunityRouter.get("/posts", listPostsHandler);
-adminCommunityRouter.post("/posts", createPostHandler);
-adminCommunityRouter.get("/posts/:id", getPostHandler);
-adminCommunityRouter.put("/posts/:id", updatePostHandler);
-adminCommunityRouter.delete("/posts/:id", deletePostHandler);
-adminCommunityRouter.post("/uploads", communityUpload, uploadHandler);
-
 adminCommunityRouter.get("/comments", moderationListHandler);
 adminCommunityRouter.post("/comments/:id/moderate", moderateHandler);
 adminCommunityRouter.get("/bans", listBansHandler);
@@ -141,15 +170,6 @@ adminCommunityRouter.get("/members/:id/extras", memberExtrasHandler);
 adminCommunityRouter.post("/members/:id/grants/:postId", grantHandler);
 adminCommunityRouter.delete("/members/:id/grants/:postId", grantHandler);
 
-adminCommunityRouter.get("/videos/config", videoStatusHandler);
-adminCommunityRouter.get("/videos", listVideosHandler);
-adminCommunityRouter.post("/videos", createVideoHandler);
-adminCommunityRouter.get("/videos/:id", getVideoHandler);
-adminCommunityRouter.put("/videos/:id", updateVideoHandler);
-adminCommunityRouter.delete("/videos/:id", deleteVideoHandler);
-adminCommunityRouter.post("/videos/:id/upload", retryUploadHandler);
-adminCommunityRouter.post("/videos/:id/sync", syncVideoHandler);
-adminCommunityRouter.get("/video-categories", listCategoriesHandler);
 adminCommunityRouter.post("/video-categories", createCategoryHandler);
 adminCommunityRouter.put("/video-categories/:id", updateCategoryHandler);
 adminCommunityRouter.delete("/video-categories/:id", deleteCategoryHandler);

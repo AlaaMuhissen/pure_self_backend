@@ -11,7 +11,7 @@
  *      last paid moment: older posts stay, newer posts lock.
  *   4. Suspension (keep_past) freezes the cutoff at the suspension time;
  *      suspension (block_all) and revocation remove access entirely.
- *   5. Admins see everything.
+ *   5. Admins and specialists (staff) see everything, without a membership.
  *
  *   Every read and write route calls getCommunityAccess(); the frontend only
  *   mirrors what the API already enforces.
@@ -39,6 +39,10 @@ export type MemberRow = {
 export type CommunityAccess = {
   userId: string;
   isAdmin: boolean;
+  /** Specialists write posts and videos and can pin comments. */
+  isSpecialist: boolean;
+  /** Admin or specialist: full access, can always interact. */
+  isStaff: boolean;
   member: MemberRow | null;
   /** Posts published on or before this moment are readable. null = none. */
   cutoff: Date | null;
@@ -76,14 +80,26 @@ export async function getCommunityAccess(userId: string): Promise<CommunityAcces
   if (!row) throw new Error("User not found");
 
   const isAdmin = row.role === "admin";
+  const isSpecialist = row.role === "specialist";
+  const isStaff = isAdmin || isSpecialist;
   const member = row.id ? (row as MemberRow) : null;
 
-  if (isAdmin) {
-    return { userId, isAdmin, member, cutoff: new Date(8640000000000000), canInteract: true };
+  if (isStaff) {
+    return {
+      userId,
+      isAdmin,
+      isSpecialist,
+      isStaff,
+      member,
+      cutoff: new Date(8640000000000000),
+      canInteract: true,
+    };
   }
   return {
     userId,
     isAdmin,
+    isSpecialist,
+    isStaff,
     member,
     cutoff: cutoffFor(member),
     canInteract: member?.status === "active",
