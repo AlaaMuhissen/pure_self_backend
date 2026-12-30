@@ -320,6 +320,47 @@ export async function addMemberByEmail(identifier: string, actor: Actor) {
     [value],
   );
   if (!users[0]) throw new Error("User not found");
+  return addMemberByUserId(users[0].id, actor);
+}
+
+/**
+ * Accounts the admin can pick when adding a member: search by name,
+ * username or email. Shows whether each one is already a member and
+ * whether she has an email (no email means no welcome or receipt emails).
+ */
+export async function searchUsersForMembership(q: string, limit: number) {
+  const term = q.trim().replace(/^@/, "");
+  const like = `%${term.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+  const { rows } = await pool.query<{
+    id: string;
+    name: string | null;
+    username: string | null;
+    email: string | null;
+    profile_image: string | null;
+    created_at: Date | null;
+    member_id: string | null;
+    member_status: string | null;
+  }>(
+    `SELECT u.id, u.name, u.username, u.email, u.profile_image, u.created_at,
+            m.id AS member_id, m.status AS member_status
+       FROM public.users u
+       LEFT JOIN public.community_members m ON m.user_id = u.id
+      WHERE u.role = 'user'
+        AND ($1 = '' OR u.name ILIKE $2 OR u.username ILIKE $2 OR u.email ILIKE $2)
+      ORDER BY (m.id IS NOT NULL), u.created_at DESC NULLS LAST
+      LIMIT $3`,
+    [term, like, limit],
+  );
+  return rows.map((r) => ({ ...r, has_email: Boolean(r.email) }));
+}
+
+/** Adds an account picked from the list. */
+export async function addMemberByUserId(userId: string, actor: Actor) {
+  const { rows: users } = await pool.query<{ id: string }>(
+    `SELECT id FROM public.users WHERE id = $1`,
+    [userId],
+  );
+  if (!users[0]) throw new Error("User not found");
 
   return withTransaction(async (client) => {
     const { rows } = await client.query<MemberRow & { inserted: boolean }>(

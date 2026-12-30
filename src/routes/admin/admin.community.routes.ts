@@ -6,10 +6,13 @@
  *   GET    /admin/community/overview
  *   GET    /admin/community/analytics?from=YYYY-MM-DD&to=YYYY-MM-DD
  *   GET    /admin/community/members?status=&q=&limit=&offset=
- *   POST   /admin/community/members                 { identifier: email or username }
+ *   GET    /admin/community/users?q=&limit=          accounts to pick when adding a member
+ *   POST   /admin/community/members                 { user_id } or { identifier: email or username }
  *   GET    /admin/community/members/:id
  *   POST   /admin/community/members/:id/payments    record payment + period (+ welcome, receipt)
  *   POST   /admin/community/members/:id/payments/:paymentId/receipt   send the receipt again
+ *   GET    /admin/community/members/:id/payments/:paymentId/receipt   the receipt (for the PDF)
+ *   GET    /admin/community/members/:id/welcome     the welcome message (for the PDF)
  *   POST   /admin/community/members/:id/periods/:periodId/void
  *   POST   /admin/community/members/:id/suspend     { mode, reason }
  *   POST   /admin/community/members/:id/revoke      { reason }
@@ -78,6 +81,9 @@ import {
   reactivateHandler,
   recordPaymentHandler,
   resendReceiptHandler,
+  receiptDocumentHandler,
+  welcomeDocumentHandler,
+  searchUsersHandler,
   revokeHandler,
   suspendHandler,
   updateSettingsHandler,
@@ -176,6 +182,9 @@ adminCommunityRouter.post("/members", addMemberHandler);
 adminCommunityRouter.get("/members/:id", memberDetailHandler);
 adminCommunityRouter.post("/members/:id/payments", recordPaymentHandler);
 adminCommunityRouter.post("/members/:id/payments/:paymentId/receipt", resendReceiptHandler);
+adminCommunityRouter.get("/members/:id/payments/:paymentId/receipt", receiptDocumentHandler);
+adminCommunityRouter.get("/members/:id/welcome", welcomeDocumentHandler);
+adminCommunityRouter.get("/users", searchUsersHandler);
 adminCommunityRouter.post("/members/:id/periods/:periodId/void", voidPeriodHandler);
 adminCommunityRouter.post("/members/:id/suspend", suspendHandler);
 adminCommunityRouter.post("/members/:id/revoke", revokeHandler);

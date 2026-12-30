@@ -7,6 +7,7 @@ import type { Response } from "express";
 import type { AuthedRequest } from "../../middleware/clerkAuth.middleware";
 import {
   AddMemberSchema,
+  UserSearchQuery,
   AuditQuery,
   MemberListQuery,
   NoteSchema,
@@ -19,6 +20,8 @@ import {
 } from "../../schemas/community.schema";
 import {
   addMemberByEmail,
+  addMemberByUserId,
+  searchUsersForMembership,
   addNote,
   getMemberDetail,
   getOverview,
@@ -40,8 +43,10 @@ import {
 } from "../../services/community/notifications.service";
 import {
   notifyMembershipStarted,
+  receiptDocument,
   resendReceipt,
   sendReceipt,
+  welcomeDocument,
 } from "../../services/community/memberEmails.service";
 import { CustomNotificationSchema } from "../../schemas/community.schema";
 import { getAnalytics } from "../../services/community/analytics.service";
@@ -75,8 +80,10 @@ export async function memberDetailHandler(req: AuthedRequest, res: Response) {
 }
 
 export async function addMemberHandler(req: AuthedRequest, res: Response) {
-  const { identifier } = AddMemberSchema.parse(req.body);
-  const result = await addMemberByEmail(identifier, actor(req));
+  const { user_id, identifier } = AddMemberSchema.parse(req.body);
+  const result = user_id
+    ? await addMemberByUserId(user_id, actor(req))
+    : await addMemberByEmail(identifier!, actor(req));
   res.status(result.created ? 201 : 200).json({ success: true, data: result });
 }
 
@@ -91,6 +98,30 @@ export async function recordPaymentHandler(req: AuthedRequest, res: Response) {
     if (body.send_receipt && body.amount > 0) await sendReceipt(result.payment_id, memberId);
     await processDeliveries(50);
   });
+}
+
+export async function searchUsersHandler(req: AuthedRequest, res: Response) {
+  const { q, limit } = UserSearchQuery.parse(req.query);
+  res.json({ success: true, data: await searchUsersForMembership(q, limit) });
+}
+
+export async function receiptDocumentHandler(req: AuthedRequest, res: Response) {
+  const doc = await receiptDocument(Uuid.parse(req.params.paymentId), Uuid.parse(req.params.id));
+  res.json({
+    success: true,
+    data: {
+      kind: doc.kind,
+      title: doc.title,
+      body: doc.body,
+      details: doc.details,
+      name: doc.name,
+      receipt_no: doc.receipt_no,
+    },
+  });
+}
+
+export async function welcomeDocumentHandler(req: AuthedRequest, res: Response) {
+  res.json({ success: true, data: await welcomeDocument(Uuid.parse(req.params.id)) });
 }
 
 export async function resendReceiptHandler(req: AuthedRequest, res: Response) {

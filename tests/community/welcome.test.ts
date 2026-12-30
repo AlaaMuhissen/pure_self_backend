@@ -92,6 +92,28 @@ globalThis.fetch = (async (input: any, init: any = {}) => {
   assert.equal(AddMemberSchema.parse({ identifier: "Noor_22" }).identifier, "Noor_22");
   assert.throws(() => AddMemberSchema.parse({}));
 
+  // Picking an account: search by name, username or email; no-email accounts are flagged
+  const nobody = (await pool.query("INSERT INTO users (clerk_user_id,name,username) VALUES ('ne','Hala','hala_x') RETURNING id")).rows[0].id;
+  let found = await M.searchUsersForMembership("hala", 20);
+  assert.equal(found.length, 1); assert.equal(found[0].has_email, false); assert.equal(found[0].member_id, null);
+  found = await M.searchUsersForMembership("a@x", 20);
+  assert.ok(found.some((x: any) => x.email === "a@x.com" && x.member_status === "active" && x.has_email));
+  assert.ok(!(await M.searchUsersForMembership("", 50)).some((x: any) => x.id === admin), "staff are not listed");
+  assert.equal((await M.searchUsersForMembership("%", 50)).length, 0, "LIKE wildcards are escaped");
+  const picked = await M.addMemberByUserId(nobody, actor);
+  assert.equal(picked.created, true);
+  assert.equal((await M.addMemberByUserId(nobody, actor)).created, false);
+  const { AddMemberSchema: S } = await import("../../src/schemas/community.schema");
+  assert.equal(S.parse({ user_id: nobody }).user_id, nobody);
+
+  // Documents for the admin's PDF
+  const rdoc = await W.receiptDocument(p1.payment_id, am);
+  assert.equal(rdoc.receipt_no, no1); assert.ok(rdoc.details.some(([k, v]) => k === "المبلغ" && v === "30 USD"));
+  await assert.rejects(W.receiptDocument(p1.payment_id, bm), (e: any) => e.status === 404);
+  const wdoc = await W.welcomeDocument(am);
+  assert.equal(wdoc.title, "أهلًا بكِ في المجتمع"); assert.match(wdoc.body, /https:\/\/ana\.test\/community/);
+  await assert.rejects(W.welcomeDocument(picked.id), (e: any) => e.status === 400, "pending member has no welcome yet");
+
   // Member detail shows the receipt number
   const detail = await M.getMemberDetail(am);
   assert.ok(detail.payments.some((p: any) => p.receipt_no && p.receipt_sent_at));
