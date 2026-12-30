@@ -38,7 +38,16 @@ if (process.env.NODE_ENV !== "test") {
 }
 
 // Body parsing
-app.use(express.json({ limit: "1mb" }));
+// Keep the raw bytes as well: webhook signatures are computed over the
+// exact body that was sent, not over re-serialised JSON.
+app.use(
+  express.json({
+    limit: "1mb",
+    verify: (req, _res, buf) => {
+      (req as express.Request & { rawBody?: Buffer }).rawBody = buf;
+    },
+  }),
+);
 
 // Auth
 app.use(clerkMiddleware());

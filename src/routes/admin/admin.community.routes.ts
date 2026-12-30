@@ -30,6 +30,18 @@
  *   DELETE /admin/community/bans/:id
  *   GET    /admin/community/members/:id/extras      ban status + grantable posts
  *   POST   /admin/community/members/:id/grants/:postId   DELETE same
+ *
+ *   GET    /admin/community/videos/config           is Bunny configured?
+ *   GET    /admin/community/videos?q=&category_id=
+ *   POST   /admin/community/videos                  -> post + Bunny video + upload credentials
+ *   GET    /admin/community/videos/:id
+ *   PUT    /admin/community/videos/:id
+ *   DELETE /admin/community/videos/:id
+ *   POST   /admin/community/videos/:id/upload       new upload credentials (retry)
+ *   POST   /admin/community/videos/:id/sync         re-read status from Bunny
+ *   GET    /admin/community/video-categories        POST same, PUT/DELETE /:id
+ *   GET    /admin/community/sharing                 accounts that look shared
+ *   GET    /admin/community/members/:id/playback    last plays of one member
  */
 import { Router } from "express";
 import type { NextFunction, Response } from "express";
@@ -66,6 +78,22 @@ import {
   uploadHandler,
 } from "../../controllers/admin/communityContent.controller";
 import { communityUpload } from "../../services/community/storage.service";
+import {
+  createCategoryHandler,
+  createVideoHandler,
+  deleteCategoryHandler,
+  deleteVideoHandler,
+  getVideoHandler,
+  listCategoriesHandler,
+  listVideosHandler,
+  memberPlaybackHandler,
+  retryUploadHandler,
+  sharingHandler,
+  syncVideoHandler,
+  updateCategoryHandler,
+  updateVideoHandler,
+  videoStatusHandler,
+} from "../../controllers/admin/communityVideo.controller";
 
 function requireAdmin(req: AuthedRequest, res: Response, next: NextFunction) {
   if (req.auth?.role !== "admin") {
@@ -112,3 +140,18 @@ adminCommunityRouter.delete("/bans/:id", liftBanHandler);
 adminCommunityRouter.get("/members/:id/extras", memberExtrasHandler);
 adminCommunityRouter.post("/members/:id/grants/:postId", grantHandler);
 adminCommunityRouter.delete("/members/:id/grants/:postId", grantHandler);
+
+adminCommunityRouter.get("/videos/config", videoStatusHandler);
+adminCommunityRouter.get("/videos", listVideosHandler);
+adminCommunityRouter.post("/videos", createVideoHandler);
+adminCommunityRouter.get("/videos/:id", getVideoHandler);
+adminCommunityRouter.put("/videos/:id", updateVideoHandler);
+adminCommunityRouter.delete("/videos/:id", deleteVideoHandler);
+adminCommunityRouter.post("/videos/:id/upload", retryUploadHandler);
+adminCommunityRouter.post("/videos/:id/sync", syncVideoHandler);
+adminCommunityRouter.get("/video-categories", listCategoriesHandler);
+adminCommunityRouter.post("/video-categories", createCategoryHandler);
+adminCommunityRouter.put("/video-categories/:id", updateCategoryHandler);
+adminCommunityRouter.delete("/video-categories/:id", deleteCategoryHandler);
+adminCommunityRouter.get("/sharing", sharingHandler);
+adminCommunityRouter.get("/members/:id/playback", memberPlaybackHandler);

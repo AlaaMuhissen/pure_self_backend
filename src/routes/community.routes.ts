@@ -14,6 +14,12 @@
  *   DELETE /community/comments/:id                     (author or admin)
  *   POST   /community/comments/:id/like     DELETE same
  *   POST   /community/comments/:id/report   { reason? }
+ *   GET    /community/videos?category_id=&q=&limit=&offset=
+ *   GET    /community/videos/continue
+ *   GET    /community/videos/:id
+ *   POST   /community/videos/:id/play       -> session, signed player URL, watermark, resume point
+ *   PUT    /community/videos/:id/progress   { session_id, position_seconds, duration_seconds?, ended }
+ *   POST   /community/videos/:id/stop       { session_id }
  */
 import { Router } from "express";
 import { clerkAuth } from "../middleware/clerkAuth.middleware";
@@ -33,6 +39,14 @@ import {
   postHandler,
   reportCommentHandler,
 } from "../controllers/communityContent.controller";
+import {
+  continueHandler,
+  libraryHandler,
+  playHandler,
+  progressHandler,
+  stopHandler,
+  videoHandler,
+} from "../controllers/communityVideo.controller";
 import { joinHandler, landingHandler, meHandler } from "../controllers/community.controller";
 
 export const communityRouter = Router();
@@ -55,3 +69,11 @@ communityRouter.delete("/comments/:id", ...write, deleteCommentHandler);
 communityRouter.post("/comments/:id/like", ...write, likeCommentHandler);
 communityRouter.delete("/comments/:id/like", ...write, likeCommentHandler);
 communityRouter.post("/comments/:id/report", ...write, reportCommentHandler);
+
+communityRouter.get("/videos", ...read, libraryHandler);
+communityRouter.get("/videos/continue", ...read, continueHandler);
+communityRouter.get("/videos/:id", ...read, videoHandler);
+communityRouter.post("/videos/:id/play", ...write, playHandler);
+// Progress is sent every few seconds while watching: counted as a read
+communityRouter.put("/videos/:id/progress", ...read, progressHandler);
+communityRouter.post("/videos/:id/stop", ...read, stopHandler);

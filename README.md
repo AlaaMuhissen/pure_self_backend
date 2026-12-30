@@ -194,6 +194,12 @@ CRON_SECRET=...          # at least 24 random characters
 COMMUNITY_BUCKET=community-private
 PUBLIC_APP_URL=https://pure-self.vercel.app
 ADMIN_WHATSAPP_NUMBER=   # optional fallback until the admin sets it in Settings
+
+# Video (Bunny Stream)
+BUNNY_STREAM_LIBRARY_ID=...       # numeric library ID
+BUNNY_STREAM_API_KEY=...          # library > API > API key (read/write)
+BUNNY_STREAM_TOKEN_KEY=...        # library > Security > token authentication key
+BUNNY_STREAM_WEBHOOK_SECRET=...   # library > API > read-only API key (signs webhooks)
 ```
 
 ### Run
@@ -270,6 +276,44 @@ URLs that expire after 10 minutes.
 Access is enforced on the server: a member sees posts published on or
 before her access cutoff (the end of her last paid period, or the
 suspension time when suspended with past content kept).
+
+### Video library (Bunny Stream)
+
+| Method and path | Who | Purpose |
+|---|---|---|
+| `GET /community/videos` | member | `?category_id=&q=`. Ready videos only; locked ones return title only |
+| `GET /community/videos/continue` | member | Started, not finished |
+| `GET /community/videos/:id` | member | Details for the player page |
+| `POST /community/videos/:id/play` | member | Opens a playback session; returns a player URL signed for 5 minutes, the watermark text and the resume point |
+| `PUT /community/videos/:id/progress` | member | Every 15 s while playing. 409 when another device took over |
+| `POST /community/videos/:id/stop` | member | Closes the session |
+| `POST /admin/community/videos` | admin | Creates the post and the Bunny video, returns pre-signed TUS upload credentials |
+| `GET`, `PUT`, `DELETE /admin/community/videos/:id` | admin | Edit or delete (deletes it on Bunny too) |
+| `POST /admin/community/videos/:id/upload` | admin | New upload credentials (retry) |
+| `POST /admin/community/videos/:id/sync` | admin | Re-read processing status |
+| `/admin/community/video-categories` | admin | Categories CRUD |
+| `GET /admin/community/sharing` | admin | Accounts with many IPs or replaced sessions in 30 days |
+| `POST /internal/webhooks/video` | Bunny | Status changes |
+
+The browser uploads the file straight to Bunny with a signature made on the
+server; the API key never reaches the browser. Members only see a video once
+Bunny has finished processing it. The webhook payload is not trusted: the API
+re-reads the video from Bunny, and the scheduler re-checks videos still
+processing in case a webhook is missed.
+
+**Bunny library setup**
+
+1. Stream > Add video library (pick the regions closest to your members).
+2. Security: turn on **Embed view token authentication** and copy its key into
+   `BUNNY_STREAM_TOKEN_KEY`. Turn on **CDN token authentication** (the player
+   handles it). Under allowed referrers, add your site's domain only.
+3. Player: turn off the download button, picture-in-picture and Chromecast/AirPlay.
+   Leave **MP4 fallback off**.
+4. Security: turn on **MediaCage Basic DRM** (free). MediaCage Enterprise DRM is
+   optional and paid.
+5. API: copy the API key into `BUNNY_STREAM_API_KEY`, the read-only key into
+   `BUNNY_STREAM_WEBHOOK_SECRET`, and the library ID into `BUNNY_STREAM_LIBRARY_ID`.
+6. Webhook URL: `https://<api-host>/internal/webhooks/video`.
 
 ### Private storage
 
