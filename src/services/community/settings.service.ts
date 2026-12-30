@@ -106,16 +106,22 @@ export function whatsappDigits(settings: CommunitySettings): string | null {
   return digits.length >= 8 ? digits : null;
 }
 
-/** Builds a wa.me link with the template's {name} and {email} filled in. */
+/**
+ * Builds a wa.me link with the template's {name}, {email} and {username}
+ * filled in. Accounts made with a username have no email, so {email} falls
+ * back to @username: the admin can still find her.
+ */
 export function buildWhatsappLink(
   settings: CommunitySettings,
   template: string,
-  user: { name?: string | null; email?: string | null },
+  user: { name?: string | null; email?: string | null; username?: string | null },
 ): string | null {
   const digits = whatsappDigits(settings);
   if (!digits) return null;
+  const username = user.username?.trim() ? `@${user.username.trim()}` : "";
   const text = template
     .replace(/\{name\}/g, user.name?.trim() || "")
-    .replace(/\{email\}/g, user.email?.trim() || "");
+    .replace(/\{email\}/g, user.email?.trim() || username)
+    .replace(/\{username\}/g, username);
   return `https://wa.me/${digits}?text=${encodeURIComponent(text)}`;
 }

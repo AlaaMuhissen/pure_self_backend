@@ -30,6 +30,8 @@ const dayFmt = new Intl.DateTimeFormat("ar-u-ca-gregory-nu-latn", {
 const METHOD_LABEL: Record<string, string> = {
   whatsapp: "واتساب",
   cash: "نقدًا",
+  bit: "Bit",
+  paybox: "PayBox",
   bank_transfer: "تحويل بنكي",
   other: "أخرى",
   provider: "بوابة دفع",

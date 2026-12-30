@@ -80,6 +80,7 @@ export type MyMembership = {
   terms_accepted: boolean;
   suspend_mode: MemberRow["suspend_mode"];
   renew_whatsapp_link: string | null;
+  join_whatsapp_link: string | null;
   /** Her own video progress: ready videos she can open, and how many she finished. */
   progress: { videos_available: number; videos_completed: number } | null;
 };
@@ -138,6 +139,12 @@ export async function getMyMembership(userId: string): Promise<MyMembership> {
     renew_whatsapp_link: member
       ? buildWhatsappLink(settings, settings.renew_whatsapp_message, user)
       : null,
+    // Not a member yet (or waiting): the join message. The page opens it as a
+    // plain link, so phones and in-app browsers never block it.
+    join_whatsapp_link:
+      !member || member.status === "pending"
+        ? buildWhatsappLink(settings, settings.whatsapp_message, user)
+        : null,
     progress,
   };
 }
@@ -393,7 +400,7 @@ export async function addMemberByUserId(userId: string, actor: Actor) {
 export type PaymentInput = {
   amount: number;
   currency: string;
-  method: "whatsapp" | "cash" | "bank_transfer" | "other";
+  method: "bit" | "paybox" | "bank_transfer" | "cash" | "other" | "whatsapp";
   paid_at?: Date;
   reference?: string | null;
   notes?: string | null;

@@ -42,7 +42,8 @@ export const RecordPaymentSchema = z
   .object({
     amount: z.coerce.number().min(0).max(100_000),
     currency: z.string().trim().min(2).max(8),
-    method: z.enum(["whatsapp", "cash", "bank_transfer", "other"]).default("whatsapp"),
+    // "whatsapp" is kept so older clients keep working
+    method: z.enum(["bit", "paybox", "bank_transfer", "cash", "other", "whatsapp"]).default("bit"),
     paid_at: z.coerce.date().optional(),
     reference: trimmed(200).nullish(),
     notes: trimmed(1000).nullish(),

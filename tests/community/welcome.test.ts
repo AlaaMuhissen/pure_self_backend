@@ -113,6 +113,25 @@ globalThis.fetch = (async (input: any, init: any = {}) => {
   const wdoc = await W.welcomeDocument(am);
   assert.equal(wdoc.title, "أهلًا بكِ في المجتمع"); assert.match(wdoc.body, /https:\/\/ana\.test\/community/);
   await assert.rejects(W.welcomeDocument(picked.id), (e: any) => e.status === 400, "pending member has no welcome yet");
+  // Join link for a username-only account: a plain wa.me link with @username in place of the email
+  await pool.query("UPDATE community_settings SET whatsapp_number = '+972 50-123-4567', whatsapp_message = 'أرغب بالانضمام. حسابي: {email}'");
+  const solo = (await pool.query("INSERT INTO users (clerk_user_id,name,username) VALUES ('so','Solo','solo_1') RETURNING id")).rows[0].id;
+  let me = await M.getMyMembership(solo);
+  assert.ok(me.join_whatsapp_link?.startsWith("https://wa.me/972501234567?text="));
+  assert.ok(decodeURIComponent(me.join_whatsapp_link!).endsWith("حسابي: @solo_1"));
+  await M.requestToJoin(solo, null);
+  me = await M.getMyMembership(solo);
+  assert.equal(me.status, "pending"); assert.ok(me.join_whatsapp_link, "pending keeps the link");
+  assert.equal((await M.getMyMembership(a)).join_whatsapp_link, null, "members get the renew link instead");
+
+  // Bit and PayBox
+  const { id: sm } = await M.addMemberByEmail("solo_1", actor);
+  const bit = await M.recordPayment(sm, { amount: 120, currency: "ILS", method: "bit" }, actor);
+  assert.ok((await W.receiptDocument(bit.payment_id)).details.some(([k, v]) => k === "طريقة الدفع" && v === "Bit"));
+  const pb = await M.recordPayment(sm, { amount: 120, currency: "ILS", method: "paybox" }, actor);
+  assert.ok((await W.receiptDocument(pb.payment_id)).details.some(([, v]) => v === "PayBox"));
+  const { RecordPaymentSchema } = await import("../../src/schemas/community.schema");
+  assert.equal(RecordPaymentSchema.parse({ amount: 1, currency: "ILS" }).method, "bit");
 
   // Member detail shows the receipt number
   const detail = await M.getMemberDetail(am);
