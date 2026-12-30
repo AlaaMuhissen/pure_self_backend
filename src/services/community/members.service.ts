@@ -336,7 +336,11 @@ export async function recordPayment(memberId: string, input: PaymentInput, actor
     const member = await lockMember(client, memberId);
     if (member.status === "revoked") throw conflict("Membership is revoked. Reactivate it first.");
 
-    const now = new Date();
+    // Use the database clock: recalcMember compares periods with now() in
+    // this same transaction, so a start time from the app server's clock
+    // (a few ms later) would leave a brand-new period "not started yet".
+    const { rows: clock } = await client.query<{ now: Date }>("SELECT now() AS now");
+    const now = clock[0].now;
     const startsAt =
       input.starts_at ??
       (member.entitled_until && member.entitled_until > now ? member.entitled_until : now);

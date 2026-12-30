@@ -124,9 +124,10 @@ export async function recalcMember(client: PoolClient, memberId: string): Promis
   const member = rows[0];
   if (!member) throw new Error("Not found");
 
-  const { rows: agg } = await client.query<{ entitled_until: Date | null; covering: boolean }>(
+  const { rows: agg } = await client.query<{ entitled_until: Date | null; covering: boolean; lapsed: boolean }>(
     `SELECT max(ends_at) AS entitled_until,
-            bool_or(starts_at <= now() AND ends_at > now()) AS covering
+            bool_or(starts_at <= now() AND ends_at > now()) AS covering,
+            max(ends_at) <= now() AS lapsed
        FROM public.community_periods
       WHERE member_id = $1 AND voided_at IS NULL`,
     [memberId],
@@ -137,7 +138,7 @@ export async function recalcMember(client: PoolClient, memberId: string): Promis
   let status: MemberStatus = member.status;
   if (status !== "suspended" && status !== "revoked") {
     if (covering) status = "active";
-    else if (entitledUntil && entitledUntil <= new Date()) status = "expired";
+    else if (agg[0]?.lapsed) status = "expired";
     else status = "pending"; // no periods, or only a future one
   }
 
