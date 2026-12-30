@@ -9,9 +9,7 @@ export const Uuid = z.string().uuid();
 const trimmed = (max: number) => z.string().trim().max(max);
 
 export const JoinSchema = z.object({
-  accept_terms: z.literal(true, {
-    errorMap: () => ({ message: "You must accept the community terms" }),
-  }),
+  accept_terms: z.literal(true, { error: "You must accept the community terms" }),
 });
 
 export const MemberListQuery = z.object({

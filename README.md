@@ -8,7 +8,7 @@
 
 [![CI](https://github.com/AlaaMuhissen/pure_self_backend/actions/workflows/ci.yml/badge.svg)](https://github.com/AlaaMuhissen/pure_self_backend/actions/workflows/ci.yml)
 [![Status](https://img.shields.io/badge/status-live-brightgreen?style=flat-square)](https://pure-self.vercel.app/)
-[![Node](https://img.shields.io/badge/Node.js-18+-339933?style=flat-square&logo=node.js&logoColor=white)](https://nodejs.org)
+[![Node](https://img.shields.io/badge/Node.js-20+-339933?style=flat-square&logo=node.js&logoColor=white)](https://nodejs.org)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?style=flat-square&logo=typescript)](https://typescriptlang.org)
 [![Express](https://img.shields.io/badge/Express-4-000000?style=flat-square&logo=express)](https://expressjs.com)
 [![Supabase](https://img.shields.io/badge/Supabase-PostgreSQL-3ECF8E?style=flat-square&logo=supabase)](https://supabase.com)
@@ -62,7 +62,7 @@ Booking rules (server-side): the specialist must exist and be available, the slo
 
 | Technology | Purpose |
 |---|---|
-| Node.js 18 + TypeScript | Runtime + type safety |
+| Node.js 20 + TypeScript | Runtime + type safety |
 | Express 4 | HTTP server and routing |
 | PostgreSQL (Supabase) | Database (`pg` pool for SQL) |
 | Supabase Storage | PDFs and cover images |
@@ -149,7 +149,7 @@ No path prefix: routes are mounted at the root (for example `GET /content`).
 ## Getting Started
 
 ### Prerequisites
-- Node.js 18+
+- Node.js 20+
 - A Supabase project with the platform schema
 - A Clerk application
 - A Google Cloud service account with Calendar access (optional: bookings still confirm without it)
@@ -248,6 +248,7 @@ and never reads `DATABASE_URL` from `.env`.
 | `preview` | The comments shown under each post in the feed: order, limit, replies, likes, hidden comments, locked posts |
 | `staff` / `staffvideo` | Specialists edit only their own posts and videos; admins edit everything |
 | `notify` | Delivery queue, preferences, retries and give-up, reminders sent once, concurrent runs |
+| `schemas` | Validation: PATCH bodies keep only the fields sent (no create defaults) |
 | `events` | Calendar: who sees events, who can change them, notices sent once, emails with the join link and calendar invite (new, moved, cancelled), the 24 h reminder |
 | `analytics` | Every analytics number against an independent SQL count, watch-time rules |
 
