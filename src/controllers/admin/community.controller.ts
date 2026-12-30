@@ -45,6 +45,7 @@ import {
   notifyMembershipStarted,
   receiptDocument,
   resendReceipt,
+  resendWelcome,
   sendReceipt,
   welcomeDocument,
 } from "../../services/community/memberEmails.service";
@@ -122,6 +123,12 @@ export async function receiptDocumentHandler(req: AuthedRequest, res: Response) 
 
 export async function welcomeDocumentHandler(req: AuthedRequest, res: Response) {
   res.json({ success: true, data: await welcomeDocument(Uuid.parse(req.params.id)) });
+}
+
+export async function resendWelcomeHandler(req: AuthedRequest, res: Response) {
+  const result = await resendWelcome(Uuid.parse(req.params.id), actor(req));
+  res.json({ success: true, data: result });
+  inBackground("welcome", () => processDeliveries(50));
 }
 
 export async function resendReceiptHandler(req: AuthedRequest, res: Response) {

@@ -234,6 +234,9 @@ export async function listMembers(opts: {
             u.name, u.email, u.username, u.profile_image,
             (m.status = 'active' AND m.entitled_until <= now() + make_interval(days => $1)) AS expiring_soon,
             lp.paid_at AS last_paid_at, lp.amount::float8 AS last_amount, lp.currency AS last_currency,
+            -- New: first subscription (at most one paid period so far), not a renewal
+            ((SELECT count(*) FROM public.community_periods pe
+               WHERE pe.member_id = m.id AND pe.voided_at IS NULL) <= 1) AS is_new,
             count(*) OVER () AS total
        FROM public.community_members m
        JOIN public.users u ON u.id = m.user_id
@@ -256,7 +259,9 @@ export async function listMembers(opts: {
 
 export async function getMemberDetail(memberId: string) {
   const { rows } = await pool.query(
-    `SELECT m.*, u.name, u.email, u.username, u.profile_image, u.created_at AS user_created_at
+    `SELECT m.*, u.name, u.email, u.username, u.profile_image, u.created_at AS user_created_at,
+            ((SELECT count(*) FROM public.community_periods pe
+               WHERE pe.member_id = m.id AND pe.voided_at IS NULL) <= 1) AS is_new
        FROM public.community_members m
        JOIN public.users u ON u.id = m.user_id
       WHERE m.id = $1`,

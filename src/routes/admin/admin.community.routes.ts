@@ -13,6 +13,7 @@
  *   POST   /admin/community/members/:id/payments/:paymentId/receipt   send the receipt again
  *   GET    /admin/community/members/:id/payments/:paymentId/receipt   the receipt (for the PDF)
  *   GET    /admin/community/members/:id/welcome     the welcome message (for the PDF)
+ *   POST   /admin/community/members/:id/welcome     email the welcome again
  *   POST   /admin/community/members/:id/periods/:periodId/void
  *   POST   /admin/community/members/:id/suspend     { mode, reason }
  *   POST   /admin/community/members/:id/revoke      { reason }
@@ -83,6 +84,7 @@ import {
   resendReceiptHandler,
   receiptDocumentHandler,
   welcomeDocumentHandler,
+  resendWelcomeHandler,
   searchUsersHandler,
   revokeHandler,
   suspendHandler,
@@ -184,6 +186,7 @@ adminCommunityRouter.post("/members/:id/payments", recordPaymentHandler);
 adminCommunityRouter.post("/members/:id/payments/:paymentId/receipt", resendReceiptHandler);
 adminCommunityRouter.get("/members/:id/payments/:paymentId/receipt", receiptDocumentHandler);
 adminCommunityRouter.get("/members/:id/welcome", welcomeDocumentHandler);
+adminCommunityRouter.post("/members/:id/welcome", resendWelcomeHandler);
 adminCommunityRouter.get("/users", searchUsersHandler);
 adminCommunityRouter.post("/members/:id/periods/:periodId/void", voidPeriodHandler);
 adminCommunityRouter.post("/members/:id/suspend", suspendHandler);

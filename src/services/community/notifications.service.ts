@@ -13,8 +13,10 @@
  *   - a reply to your comment
  *   - your membership is activated (a welcome email the first time, see
  *     memberEmails.service) and a receipt when the admin records a payment
- *   - your membership ends within the warning days, or has ended
- *   - a message the admin sends to a group of members
+ *   - renewal: an email 3 days (expiry_warning_days) before the end and one
+ *     on the last day; "has ended" afterwards stays in the app only
+ *   - a message the admin sends to a group (members, or site users who are
+ *     not members yet)
  *   - a calendar event is added, changed, cancelled, or starts within a day
  *     (see events.service; their emails carry a calendar invite)
  */
@@ -23,7 +25,8 @@ import { badRequest } from "../../libs/httpError";
 import { ANNOUNCE_WINDOW_HOURS, MAX_DELIVERY_ATTEMPTS } from "../../config/community";
 import { logAudit } from "./audit.service";
 import { readablePostSql } from "./entitlement.service";
-import { getSettings } from "./settings.service";
+import { buildWhatsappLink, getSettings } from "./settings.service";
+import { APP_TIMEZONE } from "../../config/app";
 import {
   emailConfigured,
   pushConfigured,
@@ -50,7 +53,8 @@ export type NotificationKind =
   | "event_cancelled"
   | "event_reminder"
   | "membership_welcome"
-  | "payment_receipt";
+  | "payment_receipt"
+  | "membership_last_day";
 
 /** Which preference toggle governs a kind. null = always on (account messages). */
 const PREF_FOR: Record<
@@ -63,7 +67,7 @@ const PREF_FOR: Record<
   comment_reply: "replies",
   admin_reply: "replies",
   membership_activated: null,
-  expiring_soon: "reminders",
+  expiring_soon: null,
   expired: "reminders",
   custom: "announcements",
   event_new: "announcements",
@@ -72,10 +76,19 @@ const PREF_FOR: Record<
   event_reminder: "reminders",
   membership_welcome: null,
   payment_receipt: null,
+  membership_last_day: null,
 };
 
 /** Extra parts of an email, stored in the notification's data.email. */
-export type EmailParts = { details?: [string, string][]; link_label?: string };
+export type EmailParts = {
+  details?: [string, string][];
+  link_label?: string;
+  /** The body is the whole letter: no greeting or title line. */
+  plain?: boolean;
+  note?: string;
+  /** A second button to an outside https page (WhatsApp, a meeting). */
+  action?: { label: string; url: string };
+};
 
 export type NotifyInput = {
   kind: NotificationKind;
@@ -85,8 +98,10 @@ export type NotifyInput = {
   data?: Record<string, unknown>;
   /** Push even if the member turned push off (used only for urgent account messages). */
   forcePush?: boolean;
-  /** Email even if the member turned email off (welcome and receipts). */
+  /** Email even if the member turned email off (welcome, receipts, renewal). */
   alwaysEmail?: boolean;
+  /** In the app only (no email, no push). */
+  appOnly?: boolean;
 };
 
 /**
@@ -119,6 +134,7 @@ export async function notify(userIds: string[], n: NotifyInput): Promise<number>
   if (created.length === 0) return 0;
 
   const notifIds = created.map((c) => c.id);
+  if (n.appOnly) return created.length;
   if (emailConfigured()) {
     await pool.query(
       `INSERT INTO public.community_deliveries (notification_id, channel)
@@ -268,47 +284,99 @@ export async function notifyActivated(memberId: string): Promise<void> {
 }
 
 /**
- * Expiry reminders: once per paid period, "ends soon" inside the warning
- * window and "has ended" after it lapses. community_member_reminders makes
- * each one go out exactly once even if the scheduler runs twice.
+ * Renewal reminders, once per paid period (community_member_reminders makes
+ * each go out once even if the scheduler runs twice):
+ * - expiring_soon: inside expiry_warning_days (3 by default), not yet the last day
+ * - last_day: in the last 24 hours, with "if you already paid, ignore this"
+ * - expired: after the end, in the app only
+ * Both emails carry the renew-on-WhatsApp button.
  */
 export async function sendExpiryReminders(): Promise<number> {
   const settings = await getSettings();
   let total = 0;
-
-  const { rows: soon } = await pool.query<{
+  type Due = {
     member_id: string;
     user_id: string;
     entitled_until: Date;
-  }>(
-    `INSERT INTO public.community_member_reminders (member_id, kind, ref_end)
-     SELECT m.id, 'expiring_soon', m.entitled_until
-       FROM public.community_members m
-      WHERE m.status = 'active' AND $1 > 0
-        AND m.entitled_until > now()
-        AND m.entitled_until <= now() + make_interval(days => $1)
-     ON CONFLICT DO NOTHING
-     RETURNING member_id, (SELECT user_id FROM public.community_members WHERE id = member_id) AS user_id, ref_end AS entitled_until`,
+    name: string | null;
+    email: string | null;
+    username: string | null;
+  };
+  const due = (kind: string, where: string, params: unknown[]) =>
+    pool.query<Due>(
+      `WITH ins AS (
+         INSERT INTO public.community_member_reminders (member_id, kind, ref_end)
+         SELECT m.id, '${kind}', m.entitled_until
+           FROM public.community_members m
+          WHERE ${where}
+         ON CONFLICT DO NOTHING
+         RETURNING member_id, ref_end)
+       SELECT ins.member_id, m.user_id, ins.ref_end AS entitled_until, u.name, u.email, u.username
+         FROM ins
+         JOIN public.community_members m ON m.id = ins.member_id
+         JOIN public.users u ON u.id = m.user_id`,
+      params,
+    );
+  const renewAction = (r: Due) => {
+    const url = buildWhatsappLink(settings, settings.renew_whatsapp_message, r);
+    return url ? { label: "جدّدي عبر واتساب", url } : undefined;
+  };
+  const endFmt = new Intl.DateTimeFormat("ar-u-ca-gregory-nu-latn", {
+    timeZone: APP_TIMEZONE,
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+  });
+
+  const { rows: soon } = await due(
+    "expiring_soon",
+    `m.status = 'active' AND $1 > 0
+       AND m.entitled_until > now() + interval '1 day'
+       AND m.entitled_until <= now() + make_interval(days => $1)`,
     [settings.expiry_warning_days],
   );
   for (const r of soon) {
-    const days = Math.max(1, Math.ceil((r.entitled_until.getTime() - Date.now()) / 86_400_000));
+    const days = Math.max(2, Math.ceil((r.entitled_until.getTime() - Date.now()) / 86_400_000));
     total += await notify([r.user_id], {
       kind: "expiring_soon",
-      title: days === 1 ? "اشتراككِ ينتهي غدًا" : `اشتراككِ ينتهي خلال ${days} أيام`,
-      body: "جدّدي اشتراككِ عبر واتساب لتستمري بالوصول إلى المحتوى الجديد.",
+      title: days === 2 ? "اشتراككِ ينتهي بعد يومين" : `اشتراككِ ينتهي خلال ${days} أيام`,
+      body: `ينتهي اشتراككِ في المجتمع يوم ${endFmt.format(r.entitled_until)}.\nجدّدي اشتراككِ لتستمري معنا في اللقاءات والمحتوى الجديد.`,
       link: "/community",
+      data: { email: { action: renewAction(r), link_label: "فتح المجتمع" } },
+      alwaysEmail: true,
     });
   }
 
-  const { rows: ended } = await pool.query<{ member_id: string; user_id: string }>(
-    `INSERT INTO public.community_member_reminders (member_id, kind, ref_end)
-     SELECT m.id, 'expired', m.entitled_until
-       FROM public.community_members m
-      WHERE m.status = 'expired' AND m.entitled_until IS NOT NULL
-        AND m.entitled_until > now() - interval '7 days'
-     ON CONFLICT DO NOTHING
-     RETURNING member_id, (SELECT user_id FROM public.community_members WHERE id = member_id) AS user_id`,
+  const { rows: last } = await due(
+    "last_day",
+    `m.status = 'active'
+       AND m.entitled_until > now()
+       AND m.entitled_until <= now() + interval '1 day'`,
+    [],
+  );
+  for (const r of last) {
+    total += await notify([r.user_id], {
+      kind: "membership_last_day",
+      title: "اليوم آخر يوم في اشتراككِ",
+      body: "ينتهي اشتراككِ في المجتمع اليوم.\nجدّدي الآن لتبقى اللقاءات والمحتوى الجديد متاحة لكِ دون انقطاع.",
+      link: "/community",
+      data: {
+        email: {
+          action: renewAction(r),
+          link_label: "فتح المجتمع",
+          note: "إن كنتِ قد دفعتِ بالفعل، يُرجى تجاهل هذا البريد.",
+        },
+      },
+      alwaysEmail: true,
+      forcePush: true,
+    });
+  }
+
+  const { rows: ended } = await due(
+    "expired",
+    `m.status = 'expired' AND m.entitled_until IS NOT NULL
+       AND m.entitled_until > now() - interval '7 days'`,
+    [],
   );
   for (const r of ended) {
     total += await notify([r.user_id], {
@@ -316,15 +384,19 @@ export async function sendExpiryReminders(): Promise<number> {
       title: "انتهى اشتراككِ في المجتمع",
       body: "ما زال بإمكانكِ مشاهدة ما نُشر أثناء اشتراككِ. جدّدي لفتح المحتوى الجديد.",
       link: "/community",
+      appOnly: true,
     });
   }
   return total;
 }
 
-/** Admin message to a group of members. */
+/**
+ * Admin message to a group: members by status, site users who are not
+ * members yet (non_members: no membership, pending or expired), or everyone.
+ */
 export async function sendCustom(
   input: {
-    audience: "all" | "active" | "expiring" | "expired" | "pending";
+    audience: "all" | "active" | "expiring" | "expired" | "pending" | "non_members" | "everyone";
     title: string;
     body: string;
     link: string | null;
@@ -335,15 +407,22 @@ export async function sendCustom(
     throw badRequest("The link must be a page on the site, starting with /");
   }
   const settings = await getSettings();
+  // Site users (role user) with their membership, if any. Suspended and
+  // revoked members are never in a group.
   const where: Record<typeof input.audience, string> = {
     all: `m.status IN ('active', 'expired', 'pending')`,
     active: `m.status = 'active'`,
     expiring: `m.status = 'active' AND m.entitled_until <= now() + make_interval(days => $1)`,
     expired: `m.status = 'expired'`,
     pending: `m.status = 'pending'`,
+    non_members: `(m.id IS NULL OR m.status IN ('pending', 'expired'))`,
+    everyone: `(m.id IS NULL OR m.status IN ('active', 'expired', 'pending'))`,
   };
   const { rows } = await pool.query<{ user_id: string }>(
-    `SELECT m.user_id FROM public.community_members m WHERE ${where[input.audience]}`,
+    `SELECT u.id AS user_id
+       FROM public.users u
+       LEFT JOIN public.community_members m ON m.user_id = u.id
+      WHERE u.role = 'user' AND ${where[input.audience]}`,
     input.audience === "expiring" ? [settings.expiry_warning_days] : [],
   );
   const count = await notify(
@@ -421,9 +500,11 @@ export async function processDeliveries(batch = 50) {
           body: d.body,
           link: d.link,
           name: d.name,
-          action: extras?.action ?? null,
+          action: extras?.action ?? d.data?.email?.action ?? null,
           details: d.data?.email?.details ?? null,
           linkLabel: d.data?.email?.link_label,
+          plain: d.data?.email?.plain,
+          note: d.data?.email?.note ?? null,
         });
         await sendEmail(d.email, d.title, html, text, extras?.attachments);
       } else {

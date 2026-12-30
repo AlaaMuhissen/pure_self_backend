@@ -94,6 +94,8 @@ export const SettingsSchema = z
       .transform((s) => (s ? s : null)),
     whatsapp_message: trimmed(1000),
     renew_whatsapp_message: trimmed(1000),
+    welcome_email_subject: trimmed(150).min(2),
+    welcome_email_text: trimmed(5000).min(10),
     expiry_warning_days: z.coerce.number().int().min(0).max(60),
     max_concurrent_streams: z.coerce.number().int().min(1).max(5),
     landing_content: z.object({
@@ -272,7 +274,7 @@ export const PushSubscriptionSchema = z.object({
 export const PushUnsubscribeSchema = z.object({ endpoint: z.string().url().max(1000) });
 
 export const CustomNotificationSchema = z.object({
-  audience: z.enum(["all", "active", "expiring", "expired", "pending"]),
+  audience: z.enum(["all", "active", "expiring", "expired", "pending", "non_members", "everyone"]),
   title: z.string().trim().min(2).max(120),
   body: z.string().trim().max(500).default(""),
   link: z.string().trim().max(300).nullish(),
