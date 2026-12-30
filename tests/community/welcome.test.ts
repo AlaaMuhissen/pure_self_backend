@@ -137,5 +137,11 @@ globalThis.fetch = (async (input: any, init: any = {}) => {
   const detail = await M.getMemberDetail(am);
   assert.ok(detail.payments.some((p: any) => p.receipt_no && p.receipt_sent_at));
 
+  // Start-up check: nothing missing after the runner applied every migration
+  const { warnAboutPendingMigrations } = await import("../../src/db/migrationCheck");
+  assert.deepEqual(await warnAboutPendingMigrations(), []);
+  await pool.query("DELETE FROM schema_migrations WHERE name = '010_payment_methods_bit_paybox'");
+  assert.deepEqual(await warnAboutPendingMigrations(), ["010_payment_methods_bit_paybox"]);
+
   console.log(`WELCOME AND RECEIPT OK (${emails.length} emails)`); await pool.end();
 })().catch(err => { console.error(err); process.exit(1); });
