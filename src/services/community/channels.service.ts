@@ -9,7 +9,7 @@
  *   Push: Web Push with VAPID keys. A subscription the browser has dropped
  *   (404/410) is deleted so it is never retried.
  */
-import webpush from "web-push";
+import * as webpush from "web-push";
 import {
   EMAIL_FROM,
   PUBLIC_APP_URL,
@@ -31,6 +31,11 @@ export function emailConfigured(): boolean {
     (RESEND_API_KEY && EMAIL_FROM) || (process.env.MAIL_USER && process.env.MAIL_PASS),
   );
 }
+
+/** Push sender. Kept on an object so tests can replace it (web-push 4 is ESM and its exports are read-only). */
+export const pushClient = {
+  send: (...args: Parameters<typeof webpush.sendNotification>) => webpush.sendNotification(...args),
+};
 
 let vapidReady = false;
 function ensureVapid() {
@@ -173,7 +178,7 @@ export async function sendPushToUser(userId: string, payload: PushPayload): Prom
   let retryable: unknown = null;
   for (const s of rows) {
     try {
-      await webpush.sendNotification(
+      await pushClient.send(
         { endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } },
         JSON.stringify(payload),
         { TTL: 24 * 3600, timeout: 15_000 },
