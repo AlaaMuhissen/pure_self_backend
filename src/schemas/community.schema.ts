@@ -21,20 +21,29 @@ export const MemberListQuery = z.object({
   offset: z.coerce.number().int().min(0).max(100_000).default(0),
 });
 
-/** Email or username of her account ("email" kept for older clients). */
+/** The account picked from the list, or her email or username. */
 export const AddMemberSchema = z
   .object({
+    user_id: z.string().uuid().optional(),
     identifier: z.string().trim().min(2).max(254).optional(),
     email: z.string().trim().min(2).max(254).optional(),
   })
-  .refine((v) => v.identifier || v.email, { message: "Email or username is required" })
-  .transform((v) => ({ identifier: (v.identifier || v.email)! }));
+  .refine((v) => v.user_id || v.identifier || v.email, {
+    message: "Pick an account, or give an email or username",
+  })
+  .transform((v) => ({ user_id: v.user_id, identifier: v.identifier || v.email }));
+
+export const UserSearchQuery = z.object({
+  q: trimmed(100).default(""),
+  limit: z.coerce.number().int().min(1).max(50).default(20),
+});
 
 export const RecordPaymentSchema = z
   .object({
     amount: z.coerce.number().min(0).max(100_000),
     currency: z.string().trim().min(2).max(8),
-    method: z.enum(["whatsapp", "cash", "bank_transfer", "other"]).default("whatsapp"),
+    // "whatsapp" is kept so older clients keep working
+    method: z.enum(["bit", "paybox", "bank_transfer", "cash", "other", "whatsapp"]).default("bit"),
     paid_at: z.coerce.date().optional(),
     reference: trimmed(200).nullish(),
     notes: trimmed(1000).nullish(),

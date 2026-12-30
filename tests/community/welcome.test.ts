@@ -92,9 +92,56 @@ globalThis.fetch = (async (input: any, init: any = {}) => {
   assert.equal(AddMemberSchema.parse({ identifier: "Noor_22" }).identifier, "Noor_22");
   assert.throws(() => AddMemberSchema.parse({}));
 
+  // Picking an account: search by name, username or email; no-email accounts are flagged
+  const nobody = (await pool.query("INSERT INTO users (clerk_user_id,name,username) VALUES ('ne','Hala','hala_x') RETURNING id")).rows[0].id;
+  let found = await M.searchUsersForMembership("hala", 20);
+  assert.equal(found.length, 1); assert.equal(found[0].has_email, false); assert.equal(found[0].member_id, null);
+  found = await M.searchUsersForMembership("a@x", 20);
+  assert.ok(found.some((x: any) => x.email === "a@x.com" && x.member_status === "active" && x.has_email));
+  assert.ok(!(await M.searchUsersForMembership("", 50)).some((x: any) => x.id === admin), "staff are not listed");
+  assert.equal((await M.searchUsersForMembership("%", 50)).length, 0, "LIKE wildcards are escaped");
+  const picked = await M.addMemberByUserId(nobody, actor);
+  assert.equal(picked.created, true);
+  assert.equal((await M.addMemberByUserId(nobody, actor)).created, false);
+  const { AddMemberSchema: S } = await import("../../src/schemas/community.schema");
+  assert.equal(S.parse({ user_id: nobody }).user_id, nobody);
+
+  // Documents for the admin's PDF
+  const rdoc = await W.receiptDocument(p1.payment_id, am);
+  assert.equal(rdoc.receipt_no, no1); assert.ok(rdoc.details.some(([k, v]) => k === "المبلغ" && v === "30 USD"));
+  await assert.rejects(W.receiptDocument(p1.payment_id, bm), (e: any) => e.status === 404);
+  const wdoc = await W.welcomeDocument(am);
+  assert.equal(wdoc.title, "أهلًا بكِ في المجتمع"); assert.match(wdoc.body, /https:\/\/ana\.test\/community/);
+  await assert.rejects(W.welcomeDocument(picked.id), (e: any) => e.status === 400, "pending member has no welcome yet");
+  // Join link for a username-only account: a plain wa.me link with @username in place of the email
+  await pool.query("UPDATE community_settings SET whatsapp_number = '+972 50-123-4567', whatsapp_message = 'أرغب بالانضمام. حسابي: {email}'");
+  const solo = (await pool.query("INSERT INTO users (clerk_user_id,name,username) VALUES ('so','Solo','solo_1') RETURNING id")).rows[0].id;
+  let me = await M.getMyMembership(solo);
+  assert.ok(me.join_whatsapp_link?.startsWith("https://wa.me/972501234567?text="));
+  assert.ok(decodeURIComponent(me.join_whatsapp_link!).endsWith("حسابي: @solo_1"));
+  await M.requestToJoin(solo, null);
+  me = await M.getMyMembership(solo);
+  assert.equal(me.status, "pending"); assert.ok(me.join_whatsapp_link, "pending keeps the link");
+  assert.equal((await M.getMyMembership(a)).join_whatsapp_link, null, "members get the renew link instead");
+
+  // Bit and PayBox
+  const { id: sm } = await M.addMemberByEmail("solo_1", actor);
+  const bit = await M.recordPayment(sm, { amount: 120, currency: "ILS", method: "bit" }, actor);
+  assert.ok((await W.receiptDocument(bit.payment_id)).details.some(([k, v]) => k === "طريقة الدفع" && v === "Bit"));
+  const pb = await M.recordPayment(sm, { amount: 120, currency: "ILS", method: "paybox" }, actor);
+  assert.ok((await W.receiptDocument(pb.payment_id)).details.some(([, v]) => v === "PayBox"));
+  const { RecordPaymentSchema } = await import("../../src/schemas/community.schema");
+  assert.equal(RecordPaymentSchema.parse({ amount: 1, currency: "ILS" }).method, "bit");
+
   // Member detail shows the receipt number
   const detail = await M.getMemberDetail(am);
   assert.ok(detail.payments.some((p: any) => p.receipt_no && p.receipt_sent_at));
+
+  // Start-up check: nothing missing after the runner applied every migration
+  const { warnAboutPendingMigrations } = await import("../../src/db/migrationCheck");
+  assert.deepEqual(await warnAboutPendingMigrations(), []);
+  await pool.query("DELETE FROM schema_migrations WHERE name = '010_payment_methods_bit_paybox'");
+  assert.deepEqual(await warnAboutPendingMigrations(), ["010_payment_methods_bit_paybox"]);
 
   console.log(`WELCOME AND RECEIPT OK (${emails.length} emails)`); await pool.end();
 })().catch(err => { console.error(err); process.exit(1); });

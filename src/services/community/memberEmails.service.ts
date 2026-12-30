@@ -13,6 +13,7 @@
  *   before this feature count as welcomed (migration 009).
  */
 import { pool } from "../../db/supabase";
+import { PUBLIC_APP_URL } from "../../config/community";
 import { APP_TIMEZONE } from "../../config/app";
 import { badRequest, notFound } from "../../libs/httpError";
 import { notify, notifyActivated } from "./notifications.service";
@@ -29,6 +30,8 @@ const dayFmt = new Intl.DateTimeFormat("ar-u-ca-gregory-nu-latn", {
 const METHOD_LABEL: Record<string, string> = {
   whatsapp: "واتساب",
   cash: "نقدًا",
+  bit: "Bit",
+  paybox: "PayBox",
   bank_transfer: "تحويل بنكي",
   other: "أخرى",
   provider: "بوابة دفع",
@@ -43,6 +46,35 @@ export function receiptNumber(n: number | string): string {
 function money(amount: number, currency: string): string {
   const v = Number.isInteger(amount) ? String(amount) : amount.toFixed(2);
   return `${v} ${currency}`;
+}
+
+/** What the welcome and the receipt say, shared by the email and the PDF. */
+export type MemberDocument = {
+  kind: "welcome" | "receipt";
+  title: string;
+  body: string;
+  details: [string, string][];
+  name: string | null;
+  /** Receipt number, receipts only. */
+  receipt_no?: string;
+};
+
+const WELCOME_TITLE = "أهلًا بكِ في المجتمع";
+
+function welcomeBody(entitledUntil: Date | null, closing: string): string {
+  const until = entitledUntil
+    ? `عضويتكِ فعّالة الآن حتى ${dayFmt.format(entitledUntil)}.`
+    : "عضويتكِ فعّالة الآن.";
+  return [
+    `يسعدنا انضمامكِ! ${until}`,
+    "",
+    "ماذا ينتظركِ في الداخل:",
+    "• فيديوهات ومنشورات من المختصات",
+    "• لقاءات مباشرة في التقويم، تصلكِ دعوتها بالبريد",
+    "• مساحة للأسئلة والتعليقات مع العضوات",
+    "",
+    closing,
+  ].join("\n");
 }
 
 /**
@@ -63,22 +95,10 @@ export async function sendWelcomes(memberIds?: string[]): Promise<string[]> {
     memberIds ? [memberIds] : [],
   );
   for (const m of rows) {
-    const until = m.entitled_until
-      ? `عضويتكِ فعّالة الآن حتى ${dayFmt.format(m.entitled_until)}.`
-      : "عضويتكِ فعّالة الآن.";
     await notify([m.user_id], {
       kind: "membership_welcome",
-      title: "أهلًا بكِ في المجتمع",
-      body: [
-        `يسعدنا انضمامكِ! ${until}`,
-        "",
-        "ماذا ينتظركِ في الداخل:",
-        "• فيديوهات ومنشورات من المختصات",
-        "• لقاءات مباشرة في التقويم، تصلكِ دعوتها بالبريد",
-        "• مساحة للأسئلة والتعليقات مع العضوات",
-        "",
-        "يمكنكِ الدخول في أي وقت من الزر بالأسفل.",
-      ].join("\n"),
+      title: WELCOME_TITLE,
+      body: welcomeBody(m.entitled_until, "يمكنكِ الدخول في أي وقت من الزر بالأسفل."),
       link: "/community",
       data: { member_id: m.id, email: { link_label: "الدخول إلى المجتمع" } },
       forcePush: true,
@@ -86,6 +106,34 @@ export async function sendWelcomes(memberIds?: string[]): Promise<string[]> {
     });
   }
   return rows.map((r) => r.id);
+}
+
+/** The welcome as a document (for the admin's PDF). */
+export async function welcomeDocument(memberId: string): Promise<MemberDocument> {
+  const { rows } = await pool.query<{
+    entitled_until: Date | null;
+    status: string;
+    name: string | null;
+    username: string | null;
+  }>(
+    `SELECT m.entitled_until, m.status, u.name, u.username
+       FROM public.community_members m JOIN public.users u ON u.id = m.user_id
+      WHERE m.id = $1`,
+    [memberId],
+  );
+  const m = rows[0];
+  if (!m) throw notFound("Member not found");
+  if (m.status !== "active") throw badRequest("The membership is not active");
+  return {
+    kind: "welcome",
+    title: WELCOME_TITLE,
+    body: welcomeBody(
+      m.entitled_until,
+      `يمكنكِ الدخول في أي وقت من الموقع: ${new URL("/community", PUBLIC_APP_URL).toString()}`,
+    ),
+    details: [],
+    name: m.name || m.username,
+  };
 }
 
 /**
@@ -98,11 +146,13 @@ export async function notifyMembershipStarted(memberId: string): Promise<void> {
 }
 
 /**
- * Queues the receipt of one payment. Throws for a voided or free payment.
- * Sending again is allowed (the admin can resend); receipt_sent_at keeps
- * the last time.
+ * The receipt of one payment as a document. Throws for a voided or free
+ * payment, and 404 if it is not this member's.
  */
-export async function sendReceipt(paymentId: string, memberId?: string): Promise<string> {
+export async function receiptDocument(
+  paymentId: string,
+  memberId?: string,
+): Promise<MemberDocument & { user_id: string }> {
   const { rows } = await pool.query<{
     receipt_no: string;
     amount: number;
@@ -110,41 +160,35 @@ export async function sendReceipt(paymentId: string, memberId?: string): Promise
     method: string;
     reference: string | null;
     paid_at: Date;
+    voided_at: Date | null;
     user_id: string;
     name: string | null;
+    username: string | null;
     email: string | null;
     starts_at: Date | null;
     ends_at: Date | null;
   }>(
-    `UPDATE public.community_payments p
-        SET receipt_sent_at = now()
-       FROM public.community_members m
+    `SELECT p.receipt_no, p.amount::float8 AS amount, p.currency, p.method, p.reference,
+            p.paid_at, p.voided_at, m.user_id, u.name, u.username, u.email,
+            (SELECT min(pe.starts_at) FROM public.community_periods pe
+              WHERE pe.payment_id = p.id AND pe.voided_at IS NULL) AS starts_at,
+            (SELECT max(pe.ends_at) FROM public.community_periods pe
+              WHERE pe.payment_id = p.id AND pe.voided_at IS NULL) AS ends_at
+       FROM public.community_payments p
+       JOIN public.community_members m ON m.id = p.member_id
        JOIN public.users u ON u.id = m.user_id
-      WHERE p.id = $1 AND m.id = p.member_id AND p.voided_at IS NULL AND p.amount > 0
-        AND ($2::uuid IS NULL OR p.member_id = $2::uuid)
-      RETURNING p.receipt_no, p.amount::float8 AS amount, p.currency, p.method, p.reference,
-                p.paid_at, m.user_id, u.name, u.email,
-                (SELECT min(pe.starts_at) FROM public.community_periods pe
-                  WHERE pe.payment_id = p.id AND pe.voided_at IS NULL) AS starts_at,
-                (SELECT max(pe.ends_at) FROM public.community_periods pe
-                  WHERE pe.payment_id = p.id AND pe.voided_at IS NULL) AS ends_at`,
+      WHERE p.id = $1 AND ($2::uuid IS NULL OR p.member_id = $2::uuid)`,
     [paymentId, memberId ?? null],
   );
   const r = rows[0];
-  if (!r) {
-    const { rows: exists } = await pool.query(
-      `SELECT 1 FROM public.community_payments WHERE id = $1 AND ($2::uuid IS NULL OR member_id = $2::uuid)`,
-      [paymentId, memberId ?? null],
-    );
-    if (!exists[0]) throw notFound("Payment not found");
-    throw badRequest("No receipt for a voided or free payment");
-  }
+  if (!r) throw notFound("Payment not found");
+  if (r.voided_at || !(r.amount > 0)) throw badRequest("No receipt for a voided or free payment");
 
   const no = receiptNumber(r.receipt_no);
   const details: [string, string][] = [
     ["رقم الإيصال", no],
     ["تاريخ الدفع", dayFmt.format(r.paid_at)],
-    ["الاسم", r.name || r.email || "-"],
+    ["الاسم", r.name || r.username || r.email || "-"],
     ["البيان", "اشتراك في المجتمع"],
     ["المبلغ", money(r.amount, r.currency)],
     ["طريقة الدفع", METHOD_LABEL[r.method] ?? r.method],
@@ -153,16 +197,35 @@ export async function sendReceipt(paymentId: string, memberId?: string): Promise
   if (r.starts_at && r.ends_at) {
     details.push(["مدة الاشتراك", `${dayFmt.format(r.starts_at)} - ${dayFmt.format(r.ends_at)}`]);
   }
-
-  await notify([r.user_id], {
-    kind: "payment_receipt",
+  return {
+    kind: "receipt",
     title: `إيصال الدفع ${no}`,
-    body: "شكرًا لكِ! استلمنا دفعتكِ، وهذه تفاصيلها. احتفظي بهذا البريد كإيصال.",
+    body: "شكرًا لكِ! استلمنا دفعتكِ، وهذه تفاصيلها. احتفظي بهذا الإيصال.",
+    details,
+    name: r.name || r.username,
+    receipt_no: no,
+    user_id: r.user_id,
+  };
+}
+
+/**
+ * Queues the receipt email of one payment. Sending again is allowed (the
+ * admin can resend); receipt_sent_at keeps the last time.
+ */
+export async function sendReceipt(paymentId: string, memberId?: string): Promise<string> {
+  const doc = await receiptDocument(paymentId, memberId);
+  await pool.query(`UPDATE public.community_payments SET receipt_sent_at = now() WHERE id = $1`, [
+    paymentId,
+  ]);
+  await notify([doc.user_id], {
+    kind: "payment_receipt",
+    title: doc.title,
+    body: doc.body,
     link: "/community",
-    data: { payment_id: paymentId, email: { details, link_label: "الدخول إلى المجتمع" } },
+    data: { payment_id: paymentId, email: { details: doc.details, link_label: "الدخول إلى المجتمع" } },
     alwaysEmail: true,
   });
-  return no;
+  return doc.receipt_no!;
 }
 
 /** Admin action: send the receipt of a payment again. */

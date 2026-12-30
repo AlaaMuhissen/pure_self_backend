@@ -80,6 +80,7 @@ export type MyMembership = {
   terms_accepted: boolean;
   suspend_mode: MemberRow["suspend_mode"];
   renew_whatsapp_link: string | null;
+  join_whatsapp_link: string | null;
   /** Her own video progress: ready videos she can open, and how many she finished. */
   progress: { videos_available: number; videos_completed: number } | null;
 };
@@ -138,6 +139,12 @@ export async function getMyMembership(userId: string): Promise<MyMembership> {
     renew_whatsapp_link: member
       ? buildWhatsappLink(settings, settings.renew_whatsapp_message, user)
       : null,
+    // Not a member yet (or waiting): the join message. The page opens it as a
+    // plain link, so phones and in-app browsers never block it.
+    join_whatsapp_link:
+      !member || member.status === "pending"
+        ? buildWhatsappLink(settings, settings.whatsapp_message, user)
+        : null,
     progress,
   };
 }
@@ -320,6 +327,47 @@ export async function addMemberByEmail(identifier: string, actor: Actor) {
     [value],
   );
   if (!users[0]) throw new Error("User not found");
+  return addMemberByUserId(users[0].id, actor);
+}
+
+/**
+ * Accounts the admin can pick when adding a member: search by name,
+ * username or email. Shows whether each one is already a member and
+ * whether she has an email (no email means no welcome or receipt emails).
+ */
+export async function searchUsersForMembership(q: string, limit: number) {
+  const term = q.trim().replace(/^@/, "");
+  const like = `%${term.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+  const { rows } = await pool.query<{
+    id: string;
+    name: string | null;
+    username: string | null;
+    email: string | null;
+    profile_image: string | null;
+    created_at: Date | null;
+    member_id: string | null;
+    member_status: string | null;
+  }>(
+    `SELECT u.id, u.name, u.username, u.email, u.profile_image, u.created_at,
+            m.id AS member_id, m.status AS member_status
+       FROM public.users u
+       LEFT JOIN public.community_members m ON m.user_id = u.id
+      WHERE u.role = 'user'
+        AND ($1 = '' OR u.name ILIKE $2 OR u.username ILIKE $2 OR u.email ILIKE $2)
+      ORDER BY (m.id IS NOT NULL), u.created_at DESC NULLS LAST
+      LIMIT $3`,
+    [term, like, limit],
+  );
+  return rows.map((r) => ({ ...r, has_email: Boolean(r.email) }));
+}
+
+/** Adds an account picked from the list. */
+export async function addMemberByUserId(userId: string, actor: Actor) {
+  const { rows: users } = await pool.query<{ id: string }>(
+    `SELECT id FROM public.users WHERE id = $1`,
+    [userId],
+  );
+  if (!users[0]) throw new Error("User not found");
 
   return withTransaction(async (client) => {
     const { rows } = await client.query<MemberRow & { inserted: boolean }>(
@@ -352,7 +400,7 @@ export async function addMemberByEmail(identifier: string, actor: Actor) {
 export type PaymentInput = {
   amount: number;
   currency: string;
-  method: "whatsapp" | "cash" | "bank_transfer" | "other";
+  method: "bit" | "paybox" | "bank_transfer" | "cash" | "other" | "whatsapp";
   paid_at?: Date;
   reference?: string | null;
   notes?: string | null;
