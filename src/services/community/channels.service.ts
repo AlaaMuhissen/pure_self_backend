@@ -65,11 +65,24 @@ export function renderEmail(n: {
   name: string | null;
   /** An extra button to an outside https page (the meeting link of an event). */
   action?: { label: string; url: string } | null;
+  /** Label of the button that opens the site. */
+  linkLabel?: string;
+  /** Label and value rows shown as a table (a receipt). */
+  details?: [string, string][] | null;
 }) {
   const url = siteLink(n.link);
   const action = n.action && n.action.url.startsWith("https://") ? n.action : null;
   const prefs = siteLink("/community/notifications");
   const greeting = n.name ? `مرحبًا ${esc(n.name)}،` : "مرحبًا،";
+  const linkLabel = n.linkLabel || "فتح في الموقع";
+  const details = n.details?.length
+    ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 18px;border:1px solid ${LINE};border-radius:12px;border-collapse:separate;overflow:hidden">${n.details
+        .map(
+          ([k, v], i) =>
+            `<tr><td style="padding:9px 14px;color:${MUTED};font-size:13px;white-space:nowrap;${i ? `border-top:1px solid ${LINE};` : ""}">${esc(k)}</td><td style="padding:9px 14px;font-weight:bold;${i ? `border-top:1px solid ${LINE};` : ""}"><span dir="auto">${esc(v)}</span></td></tr>`,
+        )
+        .join("")}</table>`
+    : "";
   const button = (href: string, label: string, solid: boolean) =>
     `<a href="${esc(href)}" style="display:inline-block;margin:0 0 8px 8px;${
       solid
@@ -87,7 +100,8 @@ export function renderEmail(n: {
           <p style="margin:0 0 10px">${greeting}</p>
           <p style="margin:0 0 6px;font-size:18px;font-weight:bold">${esc(n.title)}</p>
           ${n.body ? `<p style="margin:0 0 18px;white-space:pre-line">${esc(n.body)}</p>` : ""}
-          ${action ? button(action.url, action.label, true) : ""}${button(url, "فتح في الموقع", !action)}
+          ${details}
+          ${action ? button(action.url, action.label, true) : ""}${button(url, linkLabel, !action)}
         </td></tr>
         <tr><td style="padding:14px 24px;border-top:1px solid ${LINE};font-size:12px;color:${MUTED};text-align:right">
           وصلكِ هذا البريد لأنكِ عضوة في مجتمع Lubna Space.
@@ -97,7 +111,8 @@ export function renderEmail(n: {
     </td></tr>
   </table>
 </body></html>`;
-  const text = `${greeting}\n\n${n.title}\n${n.body}\n\n${action ? `${action.label}: ${action.url}\n` : ""}${url}\n\nإعدادات التنبيهات: ${prefs}`;
+  const detailText = n.details?.length ? `\n${n.details.map(([k, v]) => `${k}: ${v}`).join("\n")}\n` : "";
+  const text = `${greeting}\n\n${n.title}\n${n.body}\n${detailText}\n${action ? `${action.label}: ${action.url}\n` : ""}${linkLabel}: ${url}\n\nإعدادات التنبيهات: ${prefs}`;
   return { html, text };
 }
 

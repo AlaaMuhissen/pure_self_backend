@@ -269,7 +269,8 @@ export async function getMemberDetail(memberId: string) {
     ),
     pool.query(
       `SELECT p.id, p.amount::float8 AS amount, p.currency, p.method, p.reference, p.notes,
-              p.paid_at, p.voided_at, p.void_reason, p.created_at, u.name AS recorded_by_name
+              p.paid_at, p.voided_at, p.void_reason, p.created_at, u.name AS recorded_by_name,
+              p.receipt_no, p.receipt_sent_at
          FROM public.community_payments p
          LEFT JOIN public.users u ON u.id = p.recorded_by
         WHERE p.member_id = $1

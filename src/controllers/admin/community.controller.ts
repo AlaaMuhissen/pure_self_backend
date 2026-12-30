@@ -35,10 +35,14 @@ import { getSettings, updateSettings } from "../../services/community/settings.s
 import { inBackground } from "../../services/community/background";
 import {
   deliveryStats,
-  notifyActivated,
   processDeliveries,
   sendCustom,
 } from "../../services/community/notifications.service";
+import {
+  notifyMembershipStarted,
+  resendReceipt,
+  sendReceipt,
+} from "../../services/community/memberEmails.service";
 import { CustomNotificationSchema } from "../../schemas/community.schema";
 import { getAnalytics } from "../../services/community/analytics.service";
 import { AnalyticsQuery } from "../../schemas/community.schema";
@@ -81,7 +85,22 @@ export async function recordPaymentHandler(req: AuthedRequest, res: Response) {
   const memberId = Uuid.parse(req.params.id);
   const result = await recordPayment(memberId, body, actor(req));
   res.status(201).json({ success: true, data: result });
-  if (result.became_active) inBackground("activated", () => notifyActivated(memberId));
+  // Welcome (first time) or "active again", then the receipt, sent right away
+  inBackground("member emails", async () => {
+    if (result.became_active) await notifyMembershipStarted(memberId);
+    if (body.send_receipt && body.amount > 0) await sendReceipt(result.payment_id, memberId);
+    await processDeliveries(50);
+  });
+}
+
+export async function resendReceiptHandler(req: AuthedRequest, res: Response) {
+  const result = await resendReceipt(
+    Uuid.parse(req.params.id),
+    Uuid.parse(req.params.paymentId),
+    actor(req),
+  );
+  res.json({ success: true, data: result });
+  inBackground("receipt", () => processDeliveries(50));
 }
 
 export async function voidPeriodHandler(req: AuthedRequest, res: Response) {

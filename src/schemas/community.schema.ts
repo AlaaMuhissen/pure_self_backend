@@ -35,6 +35,8 @@ export const RecordPaymentSchema = z
     notes: trimmed(1000).nullish(),
     starts_at: z.coerce.date().optional(),
     ends_at: z.coerce.date().optional(),
+    /** Email the member a receipt (only when the amount is above zero). */
+    send_receipt: z.boolean().default(true),
   })
   .refine((v) => !v.starts_at || !v.ends_at || v.ends_at > v.starts_at, {
     message: "ends_at must be after starts_at",
