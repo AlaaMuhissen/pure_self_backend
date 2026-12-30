@@ -36,7 +36,7 @@ globalThis.fetch = (async (input: any, init: any = {}) => {
   // The welcome is the admin's text from Settings, the link filled in, right to left
   assert.equal(welcome.subject, "Welcome to Our Community! 🤍");
   assert.ok(welcome.html.includes("شكرًا لثقتك وانضمامك") && welcome.html.includes("With love,"));
-  assert.ok(welcome.text.includes("https://ana.test/community") && !welcome.text.includes("{link}"));
+  assert.match(welcome.text, /^https:\/\/ana\.test\/community$/m); assert.ok(!welcome.text.includes("{link}"));
   assert.ok(!welcome.html.includes("مرحبًا"), "the letter has its own greeting");
   assert.match(welcome.html, /<div dir="auto" style="text-align:right;margin:0 0 2px">Welcome to Our Community! 🤍<\/div>/);
   assert.ok(welcome.html.includes("#860f23") && welcome.html.includes("#f6ebe1"), "burgundy and beige");
@@ -156,7 +156,7 @@ globalThis.fetch = (async (input: any, init: any = {}) => {
   await W.resendWelcome(am, actor);
   await N.processDeliveries(50);
   const again2 = to("a@x.com").slice(before).find((e) => e.text.includes("عزيزتي"));
-  assert.ok(again2 && again2.text.includes("https://ana.test/community") && /حتى \d+ /.test(again2.text));
+  assert.ok(again2 && /^https:\/\/ana\.test\/community$/m.test(again2.text) && /حتى \d+ /.test(again2.text));
   await assert.rejects(W.resendWelcome(sm, actor), (e: any) => e.status === 400, "solo has no email");
   await assert.rejects(W.resendReceipt(sm, bit.payment_id, actor), (e: any) => e.status === 400);
   const det = await M.getMemberDetail(sm);
@@ -177,7 +177,7 @@ globalThis.fetch = (async (input: any, init: any = {}) => {
   await runCommunityJobs(); await runCommunityJobs();
   let cMails = to("c@x.com").slice(n0);
   assert.equal(cMails.length, 1); assert.match(cMails[0].subject, /ينتهي خلال 3 أيام/);
-  assert.ok(cMails[0].html.includes("https://wa.me/972501234567") && cMails[0].html.includes("جدّدي عبر واتساب"));
+  assert.match(cMails[0].html, /href="https:\/\/wa\.me\/972501234567\?text=/); assert.ok(cMails[0].html.includes("جدّدي عبر واتساب"));
   assert.ok(!cMails[0].html.includes("دفعتِ بالفعل"));
   await setEnd(cm, "now() + interval '20 hours'");
   n0 = to("c@x.com").length;
