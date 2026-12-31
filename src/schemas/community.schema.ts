@@ -38,11 +38,25 @@ export const UserSearchQuery = z.object({
   limit: z.coerce.number().int().min(1).max(50).default(20),
 });
 
+/** Opens access without a payment (a gift, a trial, a partner). */
+export const GrantAccessSchema = z
+  .object({
+    starts_at: z.coerce.date().optional(),
+    ends_at: z.coerce.date().optional(),
+    reason: trimmed(500).optional().nullable(),
+  })
+  .refine((v) => !v.starts_at || !v.ends_at || v.ends_at > v.starts_at, {
+    message: "ends_at must be after starts_at",
+    path: ["ends_at"],
+  });
+
 export const RecordPaymentSchema = z
   .object({
     amount: z.coerce.number().min(0).max(100_000),
     currency: z.string().trim().min(2).max(8),
     // "whatsapp" is kept so older clients keep working
+    /** What "other" is (required when method is "other"). */
+    method_detail: trimmed(100).optional().nullable(),
     method: z.enum(["bit", "paybox", "bank_transfer", "cash", "other", "whatsapp"]).default("bit"),
     paid_at: z.coerce.date().optional(),
     reference: trimmed(200).nullish(),
@@ -51,6 +65,10 @@ export const RecordPaymentSchema = z
     ends_at: z.coerce.date().optional(),
     /** Email the member a receipt (only when the amount is above zero). */
     send_receipt: z.boolean().default(true),
+  })
+  .refine((v) => v.method !== "other" || Boolean(v.method_detail?.trim()), {
+    message: "Write what the other payment method is",
+    path: ["method_detail"],
   })
   .refine((v) => !v.starts_at || !v.ends_at || v.ends_at > v.starts_at, {
     message: "ends_at must be after starts_at",

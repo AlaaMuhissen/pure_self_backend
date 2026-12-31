@@ -199,6 +199,7 @@ export async function receiptDocument(
     amount: number;
     currency: string;
     method: string;
+    method_detail: string | null;
     reference: string | null;
     paid_at: Date;
     voided_at: Date | null;
@@ -209,7 +210,7 @@ export async function receiptDocument(
     starts_at: Date | null;
     ends_at: Date | null;
   }>(
-    `SELECT p.receipt_no, p.amount::float8 AS amount, p.currency, p.method, p.reference,
+    `SELECT p.receipt_no, p.amount::float8 AS amount, p.currency, p.method, p.method_detail, p.reference,
             p.paid_at, p.voided_at, m.user_id, u.name, u.username, u.email,
             (SELECT min(pe.starts_at) FROM public.community_periods pe
               WHERE pe.payment_id = p.id AND pe.voided_at IS NULL) AS starts_at,
@@ -232,7 +233,7 @@ export async function receiptDocument(
     ["الاسم", r.name || r.username || r.email || "-"],
     ["البيان", "اشتراك في المجتمع"],
     ["المبلغ", money(r.amount, r.currency)],
-    ["طريقة الدفع", METHOD_LABEL[r.method] ?? r.method],
+    ["طريقة الدفع", r.method === "other" && r.method_detail ? r.method_detail : METHOD_LABEL[r.method] ?? r.method],
   ];
   if (r.reference) details.push(["رقم المرجع", r.reference]);
   if (r.starts_at && r.ends_at) {

@@ -282,7 +282,7 @@ export async function getMemberDetail(memberId: string) {
     pool.query(
       `SELECT p.id, p.amount::float8 AS amount, p.currency, p.method, p.reference, p.notes,
               p.paid_at, p.voided_at, p.void_reason, p.created_at, u.name AS recorded_by_name,
-              p.receipt_no, p.receipt_sent_at
+              p.receipt_no, p.receipt_sent_at, p.method_detail
          FROM public.community_payments p
          LEFT JOIN public.users u ON u.id = p.recorded_by
         WHERE p.member_id = $1
@@ -406,6 +406,7 @@ export type PaymentInput = {
   amount: number;
   currency: string;
   method: "bit" | "paybox" | "bank_transfer" | "cash" | "other" | "whatsapp";
+  method_detail?: string | null;
   paid_at?: Date;
   reference?: string | null;
   notes?: string | null;
@@ -438,8 +439,8 @@ export async function recordPayment(memberId: string, input: PaymentInput, actor
 
     const { rows: pay } = await client.query<{ id: string }>(
       `INSERT INTO public.community_payments
-         (member_id, amount, currency, method, paid_at, reference, notes, recorded_by)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+         (member_id, amount, currency, method, paid_at, reference, notes, recorded_by, method_detail)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
        RETURNING id`,
       [
         memberId,
@@ -450,6 +451,7 @@ export async function recordPayment(memberId: string, input: PaymentInput, actor
         input.reference ?? null,
         input.notes ?? null,
         actor.userId,
+        input.method === "other" ? input.method_detail?.trim() || null : null,
       ],
     );
     const { rows: period } = await client.query<{ id: string }>(
@@ -483,6 +485,69 @@ export async function recordPayment(memberId: string, input: PaymentInput, actor
     );
     return {
       payment_id: pay[0].id,
+      period_id: period[0].id,
+      became_active: member.status !== "active" && after.status === "active",
+      member: after,
+    };
+  });
+}
+
+/**
+ * Opens access without recording a payment (a gift, a trial, a partner):
+ * a period with no payment, starting now or when the current one ends.
+ * The reason, if given, is kept as a private note.
+ */
+export async function grantAccess(
+  memberId: string,
+  input: { starts_at?: Date; ends_at?: Date; reason?: string | null },
+  actor: Actor,
+) {
+  const settings = await getSettings();
+  return withTransaction(async (client) => {
+    const member = await lockMember(client, memberId);
+    if (member.status === "revoked") throw conflict("Membership is revoked. Reactivate it first.");
+    const { rows: clock } = await client.query<{ now: Date }>("SELECT now() AS now");
+    const now = clock[0].now;
+    const startsAt =
+      input.starts_at ??
+      (member.entitled_until && member.entitled_until > now ? member.entitled_until : now);
+    const endsAt = input.ends_at ?? new Date(startsAt.getTime() + settings.period_days * DAY_MS);
+    if (endsAt <= startsAt) throw badRequest("The period must end after it starts");
+
+    const { rows: period } = await client.query<{ id: string }>(
+      `INSERT INTO public.community_periods (member_id, payment_id, starts_at, ends_at, created_by)
+       VALUES ($1, NULL, $2, $3, $4)
+       RETURNING id`,
+      [memberId, startsAt, endsAt, actor.userId],
+    );
+    const reason = input.reason?.trim();
+    if (reason) {
+      await client.query(
+        `INSERT INTO public.community_admin_notes (member_id, author_id, body) VALUES ($1, $2, $3)`,
+        [memberId, actor.userId, `تفعيل بدون دفعة: ${reason}`],
+      );
+    }
+    const after = await recalcMember(client, memberId);
+    await logAudit(
+      {
+        actorId: actor.userId,
+        action: "period.grant",
+        targetType: "member",
+        targetId: memberId,
+        before: { status: member.status, entitled_until: member.entitled_until },
+        after: {
+          status: after.status,
+          entitled_until: after.entitled_until,
+          period_id: period[0].id,
+          starts_at: startsAt,
+          ends_at: endsAt,
+          reason: reason || null,
+        },
+        ip: actor.ip,
+      },
+      client,
+    );
+    return {
       period_id: period[0].id,
       became_active: member.status !== "active" && after.status === "active",
       member: after,

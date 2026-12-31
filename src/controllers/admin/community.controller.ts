@@ -7,6 +7,7 @@ import type { Response } from "express";
 import type { AuthedRequest } from "../../middleware/clerkAuth.middleware";
 import {
   AddMemberSchema,
+  GrantAccessSchema,
   UserSearchQuery,
   AuditQuery,
   MemberListQuery,
@@ -21,6 +22,7 @@ import {
 import {
   addMemberByEmail,
   addMemberByUserId,
+  grantAccess,
   searchUsersForMembership,
   addNote,
   getMemberDetail,
@@ -93,12 +95,30 @@ export async function recordPaymentHandler(req: AuthedRequest, res: Response) {
   const memberId = Uuid.parse(req.params.id);
   const result = await recordPayment(memberId, body, actor(req));
   res.status(201).json({ success: true, data: result });
-  // Welcome (first time) or "active again", then the receipt, sent right away
+  // Welcome (first time) or "active again", then the receipt, sent right away.
+  // Each step on its own: a failing welcome must not stop the receipt.
   inBackground("member emails", async () => {
-    if (result.became_active) await notifyMembershipStarted(memberId);
-    if (body.send_receipt && body.amount > 0) await sendReceipt(result.payment_id, memberId);
+    if (result.became_active) {
+      await notifyMembershipStarted(memberId).catch((e) => console.error("[payment] welcome", e));
+    }
+    if (body.send_receipt && body.amount > 0) {
+      await sendReceipt(result.payment_id, memberId).catch((e) => console.error("[payment] receipt", e));
+    }
     await processDeliveries(50);
   });
+}
+
+export async function grantAccessHandler(req: AuthedRequest, res: Response) {
+  const body = GrantAccessSchema.parse(req.body);
+  const memberId = Uuid.parse(req.params.id);
+  const result = await grantAccess(memberId, body, actor(req));
+  res.status(201).json({ success: true, data: result });
+  if (result.became_active) {
+    inBackground("member emails", async () => {
+      await notifyMembershipStarted(memberId);
+      await processDeliveries(50);
+    });
+  }
 }
 
 export async function searchUsersHandler(req: AuthedRequest, res: Response) {
