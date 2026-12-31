@@ -11,6 +11,11 @@
  *   GET    /admin/community/members/:id
  *   POST   /admin/community/members/:id/payments    record payment + period (+ welcome, receipt)
  *   POST   /admin/community/members/:id/periods     open access without a payment (+ welcome)
+ *   PATCH  /admin/community/members/:id/periods/:periodId     change the dates
+ *   PATCH  /admin/community/members/:id/payments/:paymentId   edit a payment
+ *   POST   /admin/community/members/:id/payments/:paymentId/void   delete a payment (+ its period)
+ *   POST   /admin/community/members/:id/reject      reject a pending request
+ *   POST   /admin/community/members/:id/unreject    undo the rejection
  *   POST   /admin/community/members/:id/payments/:paymentId/receipt   send the receipt again
  *   GET    /admin/community/members/:id/payments/:paymentId/receipt   the receipt (for the PDF)
  *   GET    /admin/community/members/:id/welcome     the welcome message (for the PDF)
@@ -83,6 +88,11 @@ import {
   reactivateHandler,
   recordPaymentHandler,
   grantAccessHandler,
+  rejectHandler,
+  unrejectHandler,
+  updatePaymentHandler,
+  voidPaymentHandler,
+  updatePeriodHandler,
   resendReceiptHandler,
   receiptDocumentHandler,
   welcomeDocumentHandler,
@@ -186,6 +196,11 @@ adminCommunityRouter.post("/members", addMemberHandler);
 adminCommunityRouter.get("/members/:id", memberDetailHandler);
 adminCommunityRouter.post("/members/:id/payments", recordPaymentHandler);
 adminCommunityRouter.post("/members/:id/periods", grantAccessHandler);
+adminCommunityRouter.patch("/members/:id/periods/:periodId", updatePeriodHandler);
+adminCommunityRouter.patch("/members/:id/payments/:paymentId", updatePaymentHandler);
+adminCommunityRouter.post("/members/:id/payments/:paymentId/void", voidPaymentHandler);
+adminCommunityRouter.post("/members/:id/reject", rejectHandler);
+adminCommunityRouter.post("/members/:id/unreject", unrejectHandler);
 adminCommunityRouter.post("/members/:id/payments/:paymentId/receipt", resendReceiptHandler);
 adminCommunityRouter.get("/members/:id/payments/:paymentId/receipt", receiptDocumentHandler);
 adminCommunityRouter.get("/members/:id/welcome", welcomeDocumentHandler);

@@ -9,7 +9,7 @@ import type { PoolClient } from "pg";
 import { pool } from "../../db/supabase";
 import { withTransaction } from "../../db/transaction";
 import { APP_TIMEZONE } from "../../config/app";
-import { badRequest, conflict } from "../../libs/httpError";
+import { HttpError, badRequest, conflict } from "../../libs/httpError";
 import { logAudit } from "./audit.service";
 import {
   recalcMember,
@@ -81,6 +81,7 @@ export type MyMembership = {
   suspend_mode: MemberRow["suspend_mode"];
   renew_whatsapp_link: string | null;
   join_whatsapp_link: string | null;
+  contact_whatsapp_link: string | null;
   /** Her own video progress: ready videos she can open, and how many she finished. */
   progress: { videos_available: number; videos_completed: number } | null;
 };
@@ -145,6 +146,11 @@ export async function getMyMembership(userId: string): Promise<MyMembership> {
       !member || member.status === "pending"
         ? buildWhatsappLink(settings, settings.whatsapp_message, user)
         : null,
+    // Rejected request: "contact the team" instead of the join button
+    contact_whatsapp_link:
+      member?.status === "rejected"
+        ? buildWhatsappLink(settings, settings.rejected_whatsapp_message, user)
+        : null,
     progress,
   };
 }
@@ -181,9 +187,14 @@ export async function requestToJoin(userId: string, ip: string | null) {
   });
 
   const isRenewal = member.status === "active" || member.status === "expired";
+  // A rejected request stays rejected; she gets the "contact the team" message
   const link = buildWhatsappLink(
     settings,
-    isRenewal ? settings.renew_whatsapp_message : settings.whatsapp_message,
+    member.status === "rejected"
+      ? settings.rejected_whatsapp_message
+      : isRenewal
+        ? settings.renew_whatsapp_message
+        : settings.whatsapp_message,
     user,
   );
   // link is null when the admin has not set a WhatsApp number yet; the
@@ -196,13 +207,7 @@ export async function requestToJoin(userId: string, ip: string | null) {
 // ─────────────────────────────────────────────────────────────────────────────
 
 export type MemberFilter =
-  | "all"
-  | "pending"
-  | "active"
-  | "expiring"
-  | "expired"
-  | "suspended"
-  | "revoked";
+  "all" | "rejected" | "pending" | "active" | "expiring" | "expired" | "suspended" | "revoked";
 
 export async function listMembers(opts: {
   filter: MemberFilter;
@@ -549,6 +554,218 @@ export async function grantAccess(
     );
     return {
       period_id: period[0].id,
+      became_active: member.status !== "active" && after.status === "active",
+      member: after,
+    };
+  });
+}
+
+/** Rejects a join request (pending only). The reason is private to the admins. */
+export async function rejectRequest(
+  memberId: string,
+  reason: string | null | undefined,
+  actor: Actor,
+) {
+  return withTransaction(async (client) => {
+    const member = await lockMember(client, memberId);
+    if (member.status !== "pending") throw conflict("Only a pending request can be rejected");
+    const { rows } = await client.query<MemberRow>(
+      `UPDATE public.community_members SET status = 'rejected', status_reason = $2
+        WHERE id = $1 RETURNING *`,
+      [memberId, reason?.trim() || null],
+    );
+    await logAudit(
+      {
+        actorId: actor.userId,
+        action: "member.reject",
+        targetType: "member",
+        targetId: memberId,
+        after: { reason: reason?.trim() || null },
+        ip: actor.ip,
+      },
+      client,
+    );
+    return rows[0];
+  });
+}
+
+/** Undoes a rejection: the request is pending again. */
+export async function unrejectRequest(memberId: string, actor: Actor) {
+  return withTransaction(async (client) => {
+    const member = await lockMember(client, memberId);
+    if (member.status !== "rejected") throw conflict("The request is not rejected");
+    await client.query(
+      `UPDATE public.community_members SET status = 'pending', status_reason = NULL WHERE id = $1`,
+      [memberId],
+    );
+    const after = await recalcMember(client, memberId);
+    await logAudit(
+      {
+        actorId: actor.userId,
+        action: "member.unreject",
+        targetType: "member",
+        targetId: memberId,
+        ip: actor.ip,
+      },
+      client,
+    );
+    return after;
+  });
+}
+
+type PaymentPatch = Partial<{
+  amount: number;
+  currency: string;
+  method: PaymentInput["method"];
+  method_detail: string | null;
+  paid_at: Date;
+  reference: string | null;
+  notes: string | null;
+}>;
+
+/** Edits a payment that is not deleted. The receipt number stays the same. */
+export async function updatePayment(
+  memberId: string,
+  paymentId: string,
+  patch: PaymentPatch,
+  actor: Actor,
+) {
+  return withTransaction(async (client) => {
+    await lockMember(client, memberId);
+    const { rows: cur } = await client.query(
+      `SELECT amount::float8 AS amount, currency, method, method_detail, paid_at, reference, notes
+         FROM public.community_payments
+        WHERE id = $1 AND member_id = $2 AND voided_at IS NULL FOR UPDATE`,
+      [paymentId, memberId],
+    );
+    if (!cur[0]) throw new HttpError(404, "Payment not found");
+    const next = { ...cur[0], ...patch };
+    if (patch.currency) next.currency = patch.currency.toUpperCase();
+    if (next.method !== "other") next.method_detail = null;
+    else if (!next.method_detail?.trim())
+      throw badRequest("Write what the other payment method is");
+    await client.query(
+      `UPDATE public.community_payments
+          SET amount = $3, currency = $4, method = $5, method_detail = $6, paid_at = $7,
+              reference = $8, notes = $9
+        WHERE id = $1 AND member_id = $2`,
+      [
+        paymentId,
+        memberId,
+        next.amount,
+        next.currency,
+        next.method,
+        next.method_detail,
+        next.paid_at,
+        next.reference,
+        next.notes,
+      ],
+    );
+    await logAudit(
+      {
+        actorId: actor.userId,
+        action: "payment.update",
+        targetType: "member",
+        targetId: memberId,
+        before: { payment_id: paymentId, ...cur[0] },
+        after: { payment_id: paymentId, ...next },
+        ip: actor.ip,
+      },
+      client,
+    );
+    return { payment_id: paymentId };
+  });
+}
+
+/** Deletes (voids) a payment and, by default, the period it paid for. */
+export async function voidPayment(
+  memberId: string,
+  paymentId: string,
+  opts: { reason: string; voidPeriods: boolean },
+  actor: Actor,
+) {
+  return withTransaction(async (client) => {
+    await lockMember(client, memberId);
+    const { rows } = await client.query(
+      `UPDATE public.community_payments
+          SET voided_at = now(), voided_by = $3, void_reason = $4
+        WHERE id = $1 AND member_id = $2 AND voided_at IS NULL
+        RETURNING id`,
+      [paymentId, memberId, actor.userId, opts.reason],
+    );
+    if (!rows[0]) throw new HttpError(404, "Payment not found");
+    if (opts.voidPeriods) {
+      await client.query(
+        `UPDATE public.community_periods
+            SET voided_at = now(), voided_by = $2, void_reason = $3
+          WHERE payment_id = $1 AND voided_at IS NULL`,
+        [paymentId, actor.userId, opts.reason],
+      );
+    }
+    const after = await recalcMember(client, memberId);
+    await logAudit(
+      {
+        actorId: actor.userId,
+        action: "payment.void",
+        targetType: "member",
+        targetId: memberId,
+        after: {
+          payment_id: paymentId,
+          periods_voided: opts.voidPeriods,
+          reason: opts.reason,
+          status: after.status,
+          entitled_until: after.entitled_until,
+        },
+        ip: actor.ip,
+      },
+      client,
+    );
+    return after;
+  });
+}
+
+/** Changes the dates of a period that is not deleted; the status follows. */
+export async function updatePeriod(
+  memberId: string,
+  periodId: string,
+  patch: { starts_at?: Date; ends_at?: Date },
+  actor: Actor,
+) {
+  return withTransaction(async (client) => {
+    const member = await lockMember(client, memberId);
+    const { rows: cur } = await client.query<{ starts_at: Date; ends_at: Date }>(
+      `SELECT starts_at, ends_at FROM public.community_periods
+        WHERE id = $1 AND member_id = $2 AND voided_at IS NULL FOR UPDATE`,
+      [periodId, memberId],
+    );
+    if (!cur[0]) throw new HttpError(404, "Period not found");
+    const startsAt = patch.starts_at ?? cur[0].starts_at;
+    const endsAt = patch.ends_at ?? cur[0].ends_at;
+    if (endsAt <= startsAt) throw badRequest("The period must end after it starts");
+    await client.query(
+      `UPDATE public.community_periods SET starts_at = $2, ends_at = $3 WHERE id = $1`,
+      [periodId, startsAt, endsAt],
+    );
+    const after = await recalcMember(client, memberId);
+    await logAudit(
+      {
+        actorId: actor.userId,
+        action: "period.update",
+        targetType: "member",
+        targetId: memberId,
+        before: { period_id: periodId, ...cur[0], status: member.status },
+        after: {
+          period_id: periodId,
+          starts_at: startsAt,
+          ends_at: endsAt,
+          status: after.status,
+          entitled_until: after.entitled_until,
+        },
+        ip: actor.ip,
+      },
+      client,
+    );
+    return {
       became_active: member.status !== "active" && after.status === "active",
       member: after,
     };
