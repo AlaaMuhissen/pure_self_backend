@@ -19,7 +19,7 @@
 import type { PoolClient } from "pg";
 import { pool } from "../../db/supabase";
 
-export type MemberStatus = "pending" | "active" | "expired" | "suspended" | "revoked";
+export type MemberStatus = "pending" | "active" | "expired" | "suspended" | "revoked" | "rejected";
 
 export type MemberRow = {
   id: string;
@@ -157,7 +157,8 @@ export async function recalcMember(client: PoolClient, memberId: string): Promis
 
   let status: MemberStatus = member.status;
   if (status !== "suspended" && status !== "revoked") {
-    if (covering) status = "active";
+    if (covering) status = "active"; // a payment or a grant also ends a rejection
+    else if (status === "rejected") status = "rejected";
     else if (agg[0]?.lapsed) status = "expired";
     else status = "pending"; // no periods, or only a future one
   }
@@ -166,7 +167,8 @@ export async function recalcMember(client: PoolClient, memberId: string): Promis
     `UPDATE public.community_members
         SET entitled_until = $2,
             status = $3,
-            joined_at = CASE WHEN $3 = 'active' THEN COALESCE(joined_at, now()) ELSE joined_at END
+            joined_at = CASE WHEN $3 = 'active' THEN COALESCE(joined_at, now()) ELSE joined_at END,
+            status_reason = CASE WHEN status = 'rejected' AND $3 <> 'rejected' THEN NULL ELSE status_reason END
       WHERE id = $1
       RETURNING *`,
     [memberId, entitledUntil, status],

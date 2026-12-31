@@ -7,6 +7,10 @@ import type { Response } from "express";
 import type { AuthedRequest } from "../../middleware/clerkAuth.middleware";
 import {
   AddMemberSchema,
+  RejectSchema,
+  UpdatePaymentSchema,
+  UpdatePeriodSchema,
+  VoidPaymentSchema,
   GrantAccessSchema,
   UserSearchQuery,
   AuditQuery,
@@ -23,6 +27,11 @@ import {
   addMemberByEmail,
   addMemberByUserId,
   grantAccess,
+  rejectRequest,
+  unrejectRequest,
+  updatePayment,
+  updatePeriod,
+  voidPayment,
   searchUsersForMembership,
   addNote,
   getMemberDetail,
@@ -106,6 +115,45 @@ export async function recordPaymentHandler(req: AuthedRequest, res: Response) {
     }
     await processDeliveries(50);
   });
+}
+
+export async function rejectHandler(req: AuthedRequest, res: Response) {
+  const { reason } = RejectSchema.parse(req.body ?? {});
+  res.json({ success: true, data: await rejectRequest(Uuid.parse(req.params.id), reason, actor(req)) });
+}
+
+export async function unrejectHandler(req: AuthedRequest, res: Response) {
+  res.json({ success: true, data: await unrejectRequest(Uuid.parse(req.params.id), actor(req)) });
+}
+
+export async function updatePaymentHandler(req: AuthedRequest, res: Response) {
+  const patch = UpdatePaymentSchema.parse(req.body);
+  const data = await updatePayment(Uuid.parse(req.params.id), Uuid.parse(req.params.paymentId), patch, actor(req));
+  res.json({ success: true, data });
+}
+
+export async function voidPaymentHandler(req: AuthedRequest, res: Response) {
+  const { reason, void_periods } = VoidPaymentSchema.parse(req.body);
+  const data = await voidPayment(
+    Uuid.parse(req.params.id),
+    Uuid.parse(req.params.paymentId),
+    { reason, voidPeriods: void_periods },
+    actor(req),
+  );
+  res.json({ success: true, data });
+}
+
+export async function updatePeriodHandler(req: AuthedRequest, res: Response) {
+  const patch = UpdatePeriodSchema.parse(req.body);
+  const memberId = Uuid.parse(req.params.id);
+  const result = await updatePeriod(memberId, Uuid.parse(req.params.periodId), patch, actor(req));
+  res.json({ success: true, data: result });
+  if (result.became_active) {
+    inBackground("member emails", async () => {
+      await notifyMembershipStarted(memberId);
+      await processDeliveries(50);
+    });
+  }
 }
 
 export async function grantAccessHandler(req: AuthedRequest, res: Response) {

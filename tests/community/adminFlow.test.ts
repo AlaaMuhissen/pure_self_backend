@@ -82,5 +82,61 @@ async function callHandler(handler: any, admin: string, params: any, body: any) 
   const bt = await callHandler(C.recordPaymentHandler, admin, { id: n1 }, { amount: 10, currency: "ILS", method: "bit", method_detail: "x" });
   assert.equal((await pool.query("SELECT method_detail FROM community_payments WHERE id=$1", [bt.json.data.payment_id])).rows[0].method_detail, null);
 
+  // 5. Reject a request: she sees "contact the team" with its own message; a payment or undo ends it
+  await pool.query("UPDATE community_settings SET whatsapp_number = '+972501234567', rejected_whatsapp_message = 'استفسار عن طلبي {email}'");
+  await mk("rej1");
+  const rejUser = (await pool.query("SELECT id FROM users WHERE clerk_user_id = 'rej1'")).rows[0].id;
+  await M.requestToJoin(rejUser, null);
+  const rm = (await pool.query("SELECT id FROM community_members WHERE user_id = $1", [rejUser])).rows[0].id;
+  const rj = await callHandler(C.rejectHandler, admin, { id: rm }, { reason: "خارج الفئة" });
+  assert.equal(rj.json.data.status, "rejected");
+  let me = await M.getMyMembership(rejUser);
+  assert.equal(me.status, "rejected"); assert.equal(me.join_whatsapp_link, null);
+  assert.ok(decodeURIComponent(me.contact_whatsapp_link!).includes("استفسار عن طلبي rej1@x.com"));
+  const again = await M.requestToJoin(rejUser, null);
+  assert.equal(again.status, "rejected"); assert.ok(decodeURIComponent(again.whatsapp_link!).includes("استفسار"));
+  assert.ok((await M.listMembers({ filter: "rejected", q: "", limit: 10, offset: 0 })).items.some((x: any) => x.id === rm));
+  assert.ok(!(await M.listMembers({ filter: "pending", q: "", limit: 50, offset: 0 })).items.some((x: any) => x.id === rm));
+  const { runCommunityJobs } = await import("../../src/services/community/jobs.service");
+  await runCommunityJobs();
+  assert.equal((await M.getMyMembership(rejUser)).status, "rejected", "jobs keep it");
+  await assert.rejects(callHandler(C.rejectHandler, admin, { id: n1 }, {}), "only pending");
+  const un = await callHandler(C.unrejectHandler, admin, { id: rm }, {});
+  assert.equal(un.json.data.status, "pending");
+  await callHandler(C.rejectHandler, admin, { id: rm }, {});
+  const paidRej = await callHandler(C.recordPaymentHandler, admin, { id: rm }, { amount: 100, currency: "ILS", method: "bit" });
+  assert.equal(paidRej.json.data.became_active, true);
+  me = await M.getMyMembership(rejUser);
+  assert.equal(me.status, "active"); assert.equal(me.contact_whatsapp_link, null);
+  assert.equal((await pool.query("SELECT status_reason FROM community_members WHERE id=$1", [rm])).rows[0].status_reason, null);
+
+  // 6. Edit a payment: the receipt follows; "other" still needs its text
+  const pid = paidRej.json.data.payment_id;
+  await callHandler(C.updatePaymentHandler, admin, { id: rm, paymentId: pid }, { amount: 90, method: "paybox", reference: "PB-9" });
+  let rdoc = await W.receiptDocument(pid);
+  assert.ok(rdoc.details.some(([k, v]) => k === "المبلغ" && v === "90 ILS"));
+  assert.ok(rdoc.details.some(([, v]) => v === "PayBox") && rdoc.details.some(([, v]) => v === "PB-9"));
+  await assert.rejects(callHandler(C.updatePaymentHandler, admin, { id: rm, paymentId: pid }, { method: "other" }));
+  await callHandler(C.updatePaymentHandler, admin, { id: rm, paymentId: pid }, { method: "other", method_detail: "شيك" });
+  rdoc = await W.receiptDocument(pid);
+  assert.ok(rdoc.details.some(([, v]) => v === "شيك"));
+  await assert.rejects(callHandler(C.updatePaymentHandler, admin, { id: n1, paymentId: pid }, { amount: 1 }), "other member's payment");
+
+  // 7. Edit period dates: the status follows
+  const per = (await M.getMemberDetail(rm)).periods.find((p: any) => !p.voided_at)!;
+  await callHandler(C.updatePeriodHandler, admin, { id: rm, periodId: per.id }, { starts_at: new Date(Date.now() - 40 * 864e5).toISOString(), ends_at: new Date(Date.now() - 864e5).toISOString() });
+  assert.equal((await M.getMyMembership(rejUser)).status, "expired");
+  const back = await callHandler(C.updatePeriodHandler, admin, { id: rm, periodId: per.id }, { ends_at: new Date(Date.now() + 10 * 864e5).toISOString() });
+  assert.equal(back.json.data.became_active, true);
+  await assert.rejects(callHandler(C.updatePeriodHandler, admin, { id: rm, periodId: per.id }, { ends_at: "2000-01-01" }));
+
+  // 8. Delete a payment: with its period by default, or keep the period
+  const del = await callHandler(C.voidPaymentHandler, admin, { id: rm, paymentId: pid }, { reason: "خطأ في التسجيل" });
+  assert.equal(del.json.data.status, "pending");
+  await assert.rejects(W.receiptDocument(pid), (e: any) => e.status === 400);
+  const keep = await callHandler(C.recordPaymentHandler, admin, { id: rm }, { amount: 100, currency: "ILS", method: "bit" });
+  await callHandler(C.voidPaymentHandler, admin, { id: rm, paymentId: keep.json.data.payment_id }, { reason: "دفعت نقدًا", void_periods: false });
+  assert.equal((await M.getMyMembership(rejUser)).status, "active", "period kept");
+
   console.log(`ADMIN FLOW OK (${emails.length} emails)`); await pool.end();
 })().catch(err => { console.error(err); process.exit(1); });

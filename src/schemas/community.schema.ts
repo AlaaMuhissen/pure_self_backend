@@ -14,7 +14,7 @@ export const JoinSchema = z.object({
 
 export const MemberListQuery = z.object({
   status: z
-    .enum(["all", "pending", "active", "expiring", "expired", "suspended", "revoked"])
+    .enum(["all", "pending", "active", "expiring", "expired", "suspended", "revoked", "rejected"])
     .default("all"),
   q: trimmed(100).default(""),
   limit: z.coerce.number().int().min(1).max(100).default(50),
@@ -75,6 +75,34 @@ export const RecordPaymentSchema = z
     path: ["ends_at"],
   });
 
+export const RejectSchema = z.object({
+  reason: trimmed(500).optional().nullable(),
+});
+
+export const UpdatePaymentSchema = z
+  .object({
+    amount: z.coerce.number().min(0).max(1_000_000),
+    currency: z.string().trim().length(3),
+    method: z.enum(["bit", "paybox", "bank_transfer", "cash", "other", "whatsapp"]),
+    method_detail: trimmed(100).nullable(),
+    paid_at: z.coerce.date(),
+    reference: trimmed(200).nullable(),
+    notes: trimmed(1000).nullable(),
+  })
+  .partial()
+  .refine((v) => Object.keys(v).length > 0, { message: "Nothing to change" });
+
+export const UpdatePeriodSchema = z
+  .object({ starts_at: z.coerce.date(), ends_at: z.coerce.date() })
+  .partial()
+  .refine((v) => v.starts_at || v.ends_at, { message: "Nothing to change" });
+
+export const VoidPaymentSchema = z.object({
+  reason: z.string().trim().min(2).max(500),
+  /** Also delete the subscription period this payment paid for. */
+  void_periods: z.boolean().default(true),
+});
+
 export const VoidPeriodSchema = z.object({
   reason: z.string().trim().min(2).max(500),
   void_payment: z.boolean().default(false),
@@ -113,6 +141,7 @@ export const SettingsSchema = z
     whatsapp_message: trimmed(1000),
     renew_whatsapp_message: trimmed(1000),
     welcome_email_subject: trimmed(150).min(2),
+    rejected_whatsapp_message: trimmed(1000),
     welcome_email_text: trimmed(5000).min(10),
     expiry_warning_days: z.coerce.number().int().min(0).max(60),
     max_concurrent_streams: z.coerce.number().int().min(1).max(5),
